@@ -63,7 +63,7 @@ logger = logging.getLogger(__name__)
 LEGAL_ENTITY = "Down The Stretch LLC"
 
 LEGAL_DISCLAIMER = (
-    "Informational model output only \u2014 not wagering advice. No guarantee of "
+    "Informational model output only, not wagering advice. No guarantee of "
     "accuracy or results. Verify entries, scratches, odds and post times with the "
     "official source before wagering. 18+ \u00b7 "
     '<span class="nb">1&#8209;800&#8209;GAMBLER</span>.'
