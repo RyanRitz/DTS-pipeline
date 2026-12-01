@@ -148,6 +148,17 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
     except Exception as e:                       # never let this break the base pipeline
         logger.warning(f"  GP turf var layer skipped: {e}")
 
+    # ── GP dirt variable layer (global, additive; ported 2026-12-01) ─────────
+    # The 28 GP-dirt-only model vars + 1 GP-scoped rebuild (lrclass_avg3_gpd26).
+    # All new column names, so inert for every other family; read only by
+    # score._score_dirt_gp and its attribution twin. Runs after the turf layer
+    # because GP dirt reuses xSpdBest3_rn26 from it.
+    try:
+        from gp_dirt_vars import build_gp_dirt_vars
+        df = build_gp_dirt_vars(df)
+    except Exception as e:                       # never let this break the base pipeline
+        logger.warning(f"  GP dirt var layer skipped: {e}")
+
     logger.info(f"  Features engineered: {len(df.columns)} total columns")
     return df
 

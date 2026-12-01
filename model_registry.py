@@ -118,6 +118,9 @@ class ScoringConfig:
     # register_track_turf_model, not per family: the track keeps whatever family
     # it otherwise resolves to for dirt and maiden.
     TURF_GP: Optional[bool] = None
+    # GP dirt flag (read by score._score_dirt and attribution). Per TRACK via
+    # register_track_dirt_model, same pattern as TURF_GP (2026-12-01).
+    DIRT_GP: Optional[bool] = None
 
     # Family-specific maiden ensemble (None => legacy KEE maiden blend)
     MAIDEN_ENSEMBLE: Optional[list] = None
@@ -155,6 +158,10 @@ _DEFAULT_FAMILY: Optional[str] = None
 # turf non-maiden scoring and its attribution switch to the named model.
 _TRACK_TURF_MODEL: dict[str, str] = {}
 _KNOWN_TURF_MODELS = {"GP"}
+# Same idea for dirt non-maiden (GP, 2026-12-01): maiden and all-weather keep the
+# family/default chain; only true-dirt non-maiden switches to the named model.
+_TRACK_DIRT_MODEL: dict[str, str] = {}
+_KNOWN_DIRT_MODELS = {"GP"}
 # Season -> family for the DEFAULT fallback, so unmodeled tracks (Churchill,
 # etc.) also follow the meet: Spring uses KEE, Fall uses KEE_OCT. Consulted
 # only when a track has no explicit family/seasonal mapping AND a race_date is
@@ -244,6 +251,20 @@ def register_track_turf_model(track: str, turf_model: str) -> None:
             f"Known: {sorted(_KNOWN_TURF_MODELS)}"
         )
     _TRACK_TURF_MODEL[track.upper()] = turf_model
+
+
+def register_track_dirt_model(track: str, dirt_model: str) -> None:
+    """Give one track its own dirt non-maiden model without creating a family.
+    Maiden and all-weather keep resolving through the family/default chain.
+    Currently the only model is "GP" (score_gp_dirt: distance + class + crossed
+    on one-turn races, two-turn cell alone on two-turn races)."""
+    dirt_model = dirt_model.upper()
+    if dirt_model not in _KNOWN_DIRT_MODELS:
+        raise ValueError(
+            f"Unknown per-track dirt model {dirt_model!r}. "
+            f"Known: {sorted(_KNOWN_DIRT_MODELS)}"
+        )
+    _TRACK_DIRT_MODEL[track.upper()] = dirt_model
 
 
 def register_track_seasonal(track: str, season_map: dict) -> None:
@@ -360,6 +381,7 @@ def get_scoring_models(track: str, underlying_config: Any, race_date=None) -> Sc
         TURF_NY_ROUTE_MODEL=fam.turf_ny_route_model,
         TURF_CONFIGF=fam.turf_configf,
         TURF_GP=(_TRACK_TURF_MODEL.get(track.upper()) == "GP") or None,
+        DIRT_GP=(_TRACK_DIRT_MODEL.get(track.upper()) == "GP") or None,
         MAIDEN_ENSEMBLE=fam.maiden_ensemble,
         MAIDEN_CONFIGF=fam.maiden_configf,
         _underlying=underlying_config,
@@ -373,6 +395,7 @@ def list_registered() -> dict:
         "default": _DEFAULT_FAMILY,
         "track_overrides": dict(_TRACK_TO_FAMILY),
         "track_turf_models": dict(_TRACK_TURF_MODEL),
+        "track_dirt_models": dict(_TRACK_DIRT_MODEL),
     }
 
 

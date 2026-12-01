@@ -125,6 +125,15 @@ def _score_dirt(df: pd.DataFrame, coeff_dir: Path, config) -> pd.DataFrame:
     ensemble components to non-NY races and scoring NY races only with the NY
     model makes NY horses collapse to the NY prediction automatically.
     """
+    # GP dirt (frozen 2026-12-01): a per-TRACK dirt model layered over whatever
+    # family the track resolves to. Checked FIRST because that family may be KEE_OCT.
+    if getattr(config, "DIRT_GP", False):
+        return _score_dirt_gp(df, coeff_dir, config)
+    return _score_dirt_family(df, coeff_dir, config)
+
+
+def _score_dirt_family(df: pd.DataFrame, coeff_dir: Path, config) -> pd.DataFrame:
+    """The family's own dirt path (dispatch unchanged from before the GP dirt port)."""
     # KEE Oct26 dirt (locked): dispatch by the 102026 coefficient filenames
     _dm = getattr(config, "DIRT_MODELS", {}) or {}
     if any("102026" in str(f) for f in _dm.values()):
@@ -1256,4 +1265,40 @@ def _score_turf_gp(df: pd.DataFrame, coeff_dir: Path, config) -> pd.DataFrame:
         result.loc[in_dom, "predicted"] = result.loc[in_dom, "_gp_pred"]
         result = result.drop(columns=["_gp_pred", "_gp_in"])
     result["model"] = 2
+    return result
+
+
+def _score_dirt_gp(df: pd.DataFrame, coeff_dir: Path, config) -> pd.DataFrame:
+    """GP DIRT non-maiden scorer (ported 2026-12-01; models frozen 2026-12-01).
+
+    Per horse: one-turn races = mean(distance S|M, class claim|nonclaim, crossed
+    SC|SN|MC|MN); two-turn races = the two-turn model alone. Coefficients: the
+    nine coef_gp_dirt_2026_*.csv in coeff_dir. RAW blend (no within-race
+    normalize; _normalize_probabilities does that once for all segments).
+    Validated against the frozen SAS predictions on historical GP cards.
+
+    The fallback family's own dirt path runs first and its result is kept for
+    every row OUTSIDE the GP dirt domain, so nothing else changes: Gulfstream's
+    Tapeta (Surface D with TodaysAllWeatherSurface 'A') and MO races keep exactly
+    the scoring they had before this port. Rows inside the domain get
+    `predicted` overwritten with the GP blend. A missing model variable raises
+    instead of being averaged away (score_gp_dirt._check_inputs).
+
+    Isolation: only runs when the TRACK is registered for it
+    (model_registry.register_track_dirt_model -> config.DIRT_GP)."""
+    from score_gp_dirt import score_gp_dirt, gp_dirt_domain
+    result = _score_dirt_family(df, coeff_dir, config)
+    if "predicted" not in result.columns:
+        result["predicted"] = np.nan
+    sub = df[gp_dirt_domain(df)]
+    if len(sub):
+        key_cols = ["Track", "Date", "Race", "HorseName"]
+        gp = sub[key_cols].copy()
+        gp["_gp_pred"] = score_gp_dirt(sub, coeff_dir, normalize=False).values
+        gp = gp.drop_duplicates(subset=key_cols)
+        result = result.merge(gp, on=key_cols, how="left", indicator="_gp_in")
+        in_dom = result["_gp_in"] == "both"
+        result.loc[in_dom, "predicted"] = result.loc[in_dom, "_gp_pred"]
+        result = result.drop(columns=["_gp_pred", "_gp_in"])
+    result["model"] = 1
     return result

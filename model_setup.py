@@ -344,6 +344,16 @@ def setup_registry(config) -> None:
     from model_registry import register_track_turf_model
     register_track_turf_model("GP",  "GP")
     register_track_turf_model("GPX", "GP")   # BRIS code variant
+    # DIRT non-maiden (ported 2026-12-01). Nine logistic models, frozen
+    # 2026-12-01 on data through 2026-11-22: one-turn races = mean(distance
+    # S|M, class claim|nonclaim, crossed SC|SN|MC|MN); two-turn races = the
+    # two-turn model alone. Coefficients: the nine coef_gp_dirt_2026_*.csv in
+    # COEFF_DIR; scored by score._score_dirt_gp, attributed by
+    # attribution._compute_attributions_gp_dirt. Tapeta (Surface D with
+    # TodaysAllWeatherSurface 'A') and maiden types M/S/MO stay on the fallback.
+    from model_registry import register_track_dirt_model
+    register_track_dirt_model("GP",  "GP")
+    register_track_dirt_model("GPX", "GP")
 
     # ──────────────────────────────────────────────────────────────────────
     state = list_registered()

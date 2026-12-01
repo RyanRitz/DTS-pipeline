@@ -775,6 +775,22 @@ except Exception:                      # module absent
     _GP_GRP = FEATURE_GROUPS
 
 # ---------------------------------------------------------------------------
+# GP.Dirt.NonMaiden twin (parity with score.py's DIRT_GP branch, 2026-12-01)
+# ---------------------------------------------------------------------------
+try:
+    from attribution_gp_dirt import (
+        GP_DIRT_FEATURE_GROUPS, GP_DIRT_SYNONYMS, load_gp_dirt_attr_betas,
+    )
+    _GPD_SYN = {**SYNONYMS, **GP_DIRT_SYNONYMS}
+    _GPD_GRP = {**FEATURE_GROUPS, **GP_DIRT_FEATURE_GROUPS}
+except Exception:                      # module absent
+    GP_DIRT_FEATURE_GROUPS = {}
+    GP_DIRT_SYNONYMS = {}
+    load_gp_dirt_attr_betas = lambda _cd: {}
+    _GPD_SYN = SYNONYMS
+    _GPD_GRP = FEATURE_GROUPS
+
+# ---------------------------------------------------------------------------
 # DMR.Maiden config-F twin (parity with score.py's MAIDEN_CONFIGF branch)
 # ---------------------------------------------------------------------------
 # score_dmr_maiden blends, per horse, mean(cell, surface-parent, racetype-parent,
@@ -992,8 +1008,16 @@ def add_attributions(
         if getattr(config, "TURF_GP", False) else None
     )
 
+    # GP dirt twin: same idea for the TRACK's DIRT_GP branch (true dirt,
+    # non-maiden). Tapeta and MO stay on the fallback family's own path.
+    gp_dirt_betas = (
+        load_gp_dirt_attr_betas(coeff_dir)
+        if getattr(config, "DIRT_GP", False) else None
+    )
+
     if (not any(coeff_sets.values()) and not configf_betas
-            and not maiden_configf_betas and not gp_turf_betas):
+            and not maiden_configf_betas and not gp_turf_betas
+            and not gp_dirt_betas):
         logger.warning("attribution: no coefficient files loaded — skipping")
         return df
 
@@ -1012,7 +1036,11 @@ def add_attributions(
 
         # config-F turf twin: parity with score.py's TURF_CONFIGF branch.
         use_configf = (model_id == 2 and configf_betas)
-        if model_id == 2 and gp_turf_betas and _gp_turf_race(rg):
+        if model_id == 1 and gp_dirt_betas and _gp_dirt_race(rg):
+            # GP dirt twin: parity with score.py's DIRT_GP branch.
+            attributions = _compute_attributions_gp_dirt(rg, gp_dirt_betas)
+            pool_map = _GPD_SYN
+        elif model_id == 2 and gp_turf_betas and _gp_turf_race(rg):
             # GP turf twin: parity with score.py's TURF_GP branch.
             attributions = _compute_attributions_gp_turf(rg, gp_turf_betas)
             pool_map = _GP_SYN
@@ -1537,6 +1565,70 @@ def _compute_attributions_gp_turf(race_df, betas: dict):
     return _rank_contributions(
         race_df, contrib_rows, all_feats,
         synonyms=_GP_SYN, feature_groups=_GP_GRP,
+    )
+
+
+def _gp_dirt_race(race_df) -> bool:
+    """True when this race is in the GP dirt model's domain -- the same mask
+    score._score_dirt_gp overwrites `predicted` on."""
+    try:
+        from score_gp_dirt import gp_dirt_domain
+        return bool(gp_dirt_domain(race_df).all())
+    except Exception:
+        return False
+
+
+def _compute_attributions_gp_dirt(race_df, betas: dict):
+    """
+    GP.Dirt.NonMaiden attribution -- the twin of score_gp_dirt.
+
+    Mirrors the scoring blend: each horse is routed via score_gp_dirt._route.
+    One-turn horses: the per-feature contribution is the equal-mean of coef*value
+    across the distance, class and crossed models (== (p_d + p_c + p_x)/3).
+    Two-turn horses: coef*value from the two-turn model alone. Uses the SCOPED GP
+    dirt synonym / group maps so nothing leaks into the other families.
+    """
+    if not betas:
+        return None
+    from score_gp_dirt import _route
+
+    all_feats = set()
+    for b in betas.values():
+        all_feats.update(k for k in b.keys() if k not in EXCLUDE)
+    all_feats = [f for f in sorted(all_feats) if f in race_df.columns]
+    if not all_feats:
+        return None
+
+    dcell, clskey, cellkey = _route(race_df)
+
+    contrib_rows = {}
+    for pos, idx in enumerate(race_df.index):
+        row = race_df.loc[idx]
+        fvals = {}
+        for f in all_feats:
+            v = row.get(f)
+            try:
+                fvals[f] = 0.0 if pd.isna(v) else float(v)
+            except (TypeError, ValueError):
+                fvals[f] = 0.0
+        keys = [k for k in (str(dcell[pos]), str(clskey[pos]), str(cellkey[pos])) if k]
+        contrib = {f: 0.0 for f in all_feats}
+        for k in keys:
+            b = betas.get(k, {})
+            for f in all_feats:
+                c = b.get(f)
+                if c is not None:
+                    contrib[f] += c * fvals[f]
+        for f in all_feats:
+            contrib[f] /= float(len(keys))     # 3 on one-turn, 1 on two-turn
+        contrib_rows[idx] = contrib
+
+    if not contrib_rows:
+        return None
+
+    return _rank_contributions(
+        race_df, contrib_rows, all_feats,
+        synonyms=_GPD_SYN, feature_groups=_GPD_GRP,
     )
 
 
