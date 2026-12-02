@@ -149,7 +149,7 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
         logger.warning(f"  GP turf var layer skipped: {e}")
 
     # ── GP dirt variable layer (global, additive; ported 2026-12-01) ─────────
-    # The 28 GP-dirt-only model vars + 1 GP-scoped rebuild (lrclass_avg3_gpd26).
+    # The 28 GP-dirt-only model vars.
     # All new column names, so inert for every other family; read only by
     # score._score_dirt_gp and its attribution twin. Runs after the turf layer
     # because GP dirt reuses xSpdBest3_rn26 from it.
@@ -273,7 +273,11 @@ def _block3_days_off_mud_turf(df: pd.DataFrame) -> pd.DataFrame:
     df = df.copy()
 
     # Average days off rolling windows (open-ended using SAS mean → skipna)
-    days_cols = ["NumDaysSinceLastRace"] + [f"DaysSincePrevRace{i}" for i in range(1, 6)]
+    # FIXED 2026-12-02: the schema spells these 'Dayssinceprevrace{i}'; the old
+    # 'DaysSincePrevRace{i}' matched nothing, so every column here was
+    # NumDaysSinceLastRace alone. No live model reads these mixed-case columns:
+    # xaveragedaysoff{n} is built from race_normalize's averagedaysoff{n}.
+    days_cols = ["NumDaysSinceLastRace"] + [f"Dayssinceprevrace{i}" for i in range(1, 6)]
     existing  = [c for c in days_cols if c in df.columns]
 
     for n in range(2, 7):

@@ -188,6 +188,11 @@ def _compute_prerequisites(df: pd.DataFrame) -> pd.DataFrame:
     # BRISSpeedRating 0 = valid "very slow" figure; keep as 0
     for i in range(1, 11):
         zero_to_nan.append(f"DRFSpeedRating{i}")
+    # BRIS class par 0 = no par published -> missing (5.sas: if xx{i}=0 then
+    # xx{i}=.). FIXED 2026-12-02: previously kept as a value, so a 0 centered to
+    # a large negative xBRISSpeedParforClsLvl{i} and fed lrclass_avg3_alt et al.
+    for i in range(1, 11):
+        zero_to_nan.append(f"BRISSpeedParforClsLvl{i}")
     for col in zero_to_nan:
         if col in df.columns:
             df.loc[df[col] == 0, col] = np.nan

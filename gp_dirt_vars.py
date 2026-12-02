@@ -83,21 +83,11 @@ def build_gp_dirt_vars(df: pd.DataFrame) -> pd.DataFrame:
     r_wostr = np.where(cnt > 0, tot / np.where(cnt > 0, cnt, 1), np.nan)
     new["xWoStr3_gpd26"] = _fill_clip(_center(df, r_wostr), 0.0, -0.5, 1.5)
 
-    # BRIS class par per past line, race-centered, with the 5.sas rule that a raw
-    # par of 0 means "no par published" and is MISSING (5.sas: if xx{i}=0 then
-    # xx{i}=.). The shared xBRISSpeedParforClsLvl{i} columns keep 0 as a value,
-    # which disagrees with the SAS builds (reported 2026-12-01; shared layer left
-    # alone pending Ryan's decision), so GP dirt rebuilds them locally.
-    xcp = []
-    for i in range(1, 11):
-        r = _num(df, f"BRISSpeedParforClsLvl{i}")
-        xcp.append(_center(df, r.where(r != 0, np.nan)))
-    xcp = pd.concat(xcp, axis=1)
-    # xClsPar10_gpd26: mean class par over the last 10 races (already centered)
-    new["xClsPar10_gpd26"] = _fill_clip(xcp.mean(axis=1, skipna=True), -6.0, -7, 7)
-    # lrclass_avg3_gpd26: master lrclass_avg3_alt on the same corrected lines
-    # (each of lines 1-3 clipped +-6, missing skipped, all missing -> 0)
-    new["lrclass_avg3_gpd26"] = xcp.iloc[:, :3].clip(-6, 6).mean(axis=1, skipna=True).fillna(0.0)
+    # xClsPar10_gpd26: mean BRIS class par over the last 10 races. The shared
+    # xBRISSpeedParforClsLvl{i} are already race-centered (and, since 2026-12-02,
+    # treat a raw 0 as missing like 5.sas), so there is no second centering.
+    par = pd.concat([_num(df, f"xBRISSpeedParforClsLvl{i}") for i in range(1, 11)], axis=1)
+    new["xClsPar10_gpd26"] = _fill_clip(par.mean(axis=1, skipna=True), -6.0, -7, 7)
 
     # xSecMrgLR_gpd26: second-place margin, last race, centered
     new["xSecMrgLR_gpd26"] = _fill_clip(_num(df, "xSecPlaceMargin1"), 0.0, -2.5, 3)
@@ -146,8 +136,8 @@ def build_gp_dirt_vars(df: pd.DataFrame) -> pd.DataFrame:
     # daysoff_dmrm: average days off over last 3 above the field average (flag)
     # averagedaysoffoa3 = mean(of NumDaysSinceLastRace, Dayssinceprevrace1-2), SAS
     # mean() skipping missing (MasterReadinCleanup). Built here from the raws: the
-    # shared features.AverageDaysOffOA3 reads 'DaysSincePrevRace{i}', which does not
-    # exist (schema spells it 'Dayssinceprevrace{i}'), so it equals NDSLR alone.
+    # shared features.AverageDaysOffOA3 is not race-centered by the pipeline, so
+    # the centered value is built here.
     ado = pd.concat([_num(df, "NumDaysSinceLastRace"), _num(df, "Dayssinceprevrace1"),
                      _num(df, "Dayssinceprevrace2")], axis=1).mean(axis=1, skipna=True)
     new["daysoff_dmrm"] = (_center(df, ado) > 0).astype(float)
@@ -215,12 +205,9 @@ def build_gp_dirt_vars(df: pd.DataFrame) -> pd.DataFrame:
 
 # coefficient name -> the frame column the GP dirt model reads instead.
 # Empty unless a shared name turns out to differ from what the cells were fitted on.
-GP_DIRT_VAR_ALIASES = {
-    "lrclass_avg3_alt": "lrclass_avg3_gpd26",   # class par 0 -> missing (5.sas); shared copy keeps 0
-}
+GP_DIRT_VAR_ALIASES = {}
 
 GP_DIRT_NEW_VARS = [
-    "lrclass_avg3_gpd26",
     "xWoStr3_gpd26", "xClsPar10_gpd26", "xSecMrgLR_gpd26", "xJky2yWP_gpd26",
     "xDistWP_gpds26", "rail_gpds26", "drf1_gpds26", "xLay90_gpds26",
     "xJkyDistErn_gpdm26", "xLRlike_gpdm26", "xBullSince_gpdm26",

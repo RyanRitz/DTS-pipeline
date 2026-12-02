@@ -21,8 +21,8 @@ xLay90_gpds26, xSameTrackraces_keeod, xWoDays_gpdsc26; the age and work-rank
 variables use the shared pools, which already assume a negative sign) the like
 phrase describes the LOW value.
 
-Keys are FRAME columns, i.e. after gp_dirt_vars.GP_DIRT_VAR_ALIASES is applied
-(lrclass_avg3_gpd26). baseprob2 / Intercept are excluded upstream.
+lrclass_avg3_alt uses the shared phrase pool. baseprob2 / Intercept are
+excluded upstream.
 """
 
 GP_DIRT_FEATURE_GROUPS = {
@@ -32,7 +32,6 @@ GP_DIRT_FEATURE_GROUPS = {
     "drf1_gpds26":          "speed",
     # class / earnings
     "xClsPar10_gpd26":      "class",
-    "lrclass_avg3_gpd26":   "class",
     "ipurse1c":             "class",
     "iClmTag_gpdsc26":      "class",
     "xEPSfd_gpdsc26":       "class",
@@ -92,10 +91,6 @@ GP_DIRT_SYNONYMS = {
     "xClsPar10_gpd26": (
         ["Has been facing better company", "Class of recent races stands out", "Comes out of tougher spots"],
         ["Has been facing weaker company", "Recent races were a cut below", "Steps up in class today"],
-    ),
-    "lrclass_avg3_gpd26": (
-        ["Faced better in recent starts", "Recent class level tops these", "Drops in from stronger races"],
-        ["Faced softer in recent starts", "Recent class level is light", "Moving up off easier races"],
     ),
     "ipurse1c": (
         ["Steps in off a good purse", "Last purse was class-appropriate", "Comes from a quality race"],
