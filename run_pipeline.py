@@ -1606,7 +1606,8 @@ def generate_pdf(scoring_result: ScoringResult,
                                r.get("rank"), r.get("_field_size"),
                                r.get("RaceType"), r.get("Surface"), r.get("Track"),
                                r.get("RaceConditions1"),
-                               prob_above=r.get("_prob_above")), axis=1)
+                               prob_above=r.get("_prob_above"),
+                               gate_rule=r.get("GateRule")), axis=1)
         # GREEN 'longshot looker' = bottom-half win-prob + edge >= 1.75 (all tracks)
         work["GreenFlag"] = work.apply(
             lambda r: _greenflag(r.get("DTSOdds"), _ml_adj(r),

@@ -159,6 +159,15 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
     except Exception as e:                       # never let this break the base pipeline
         logger.warning(f"  GP dirt var layer skipped: {e}")
 
+    # GP all-weather (Tapeta) variables (frozen 2026-12-02). All-new names, so
+    # inert for every other family. Runs after the GP dirt layer, which builds
+    # four of the AW model's inputs.
+    try:
+        from gp_aw_vars import build_gp_aw_vars
+        df = build_gp_aw_vars(df)
+    except Exception as e:                       # never let this break the base pipeline
+        logger.warning(f"  GP all-weather var layer skipped: {e}")
+
     logger.info(f"  Features engineered: {len(df.columns)} total columns")
     return df
 

@@ -169,9 +169,42 @@ def _value_tier(btsm, ml) -> int:
 
 _CLAIMING_TYPES = {"C", "CO"}
 
+# GP all-weather (Tapeta) gold rule -- frozen 2026-12-02 with the GP AW model.
+# Rows scored by that model carry GateRule='GP_AW' (score._score_dirt_gp).
+_GP_AW_GOLD_TYPES = {"C", "CO", "R", "T"}   # claiming / starter / trial
+_GP_AW_MAX_ML_NOVIG = 8.0                       # de-vigged ML odds must be < 8-1
+_GATE_VIG = 1.2049                              # == score.VIG (MornOddsAdj book)
+
+
+def _gp_aw_gold(ml_adj, racetype, prob_above, r, n) -> bool:
+    """GP all-weather gold (edge >= 1.5 already checked by the caller):
+    cumulative win prob above < 0.50 AND RaceType in C/CO/R/T AND the
+    scratch-adjusted DE-VIGGED morning line under 8-1. MornOddsAdj sits on the
+    model's vig, so de-vigged odds = VIG * (MornOddsAdj + 1) - 1. No field-size
+    rule (matches every other production gate)."""
+    if str(racetype).strip().upper() not in _GP_AW_GOLD_TYPES:
+        return False
+    try:
+        ml = float(ml_adj)
+    except (TypeError, ValueError):
+        return False
+    if ml != ml or _GATE_VIG * (ml + 1.0) - 1.0 >= _GP_AW_MAX_ML_NOVIG:
+        return False
+    try:
+        pa = float(prob_above)
+    except (TypeError, ValueError):
+        pa = None
+    if pa is not None and pa == pa:
+        return pa < 0.50
+    if r is None or n is None or n <= 0:
+        return False
+    return (r / n) <= 0.5
+
+
 def best_bet_flag(btsm, ml_adj, rank, field_size,
                   racetype=None, surface=None, track=None,
-                  race_conditions=None, prob_above=None) -> bool:
+                  race_conditions=None, prob_above=None,
+                  gate_rule=None) -> bool:
     """
     GOLD best-bet gate. True only when value tier >= 3 (model win-prob >= 1.5x
     the fair, scratch-adjusted, de-vigged morning line - i.e. a 50% edge that
@@ -219,6 +252,8 @@ def best_bet_flag(btsm, ml_adj, rank, field_size,
             r = float(rank); n = float(field_size)
         except (TypeError, ValueError):
             r = n = None
+        if str(gate_rule).strip().upper() == "GP_AW":
+            return _gp_aw_gold(ml_adj, racetype, prob_above, r, n)
         is_sar_turf = (
             str(track).strip().upper() == "SAR"
             and str(surface).strip().upper() == "T"          # 'T'/'t' both -> turf
@@ -571,7 +606,8 @@ def generate_excel(
                                 r.get('rank'), r.get('_FieldSize'),
                                 r.get('RaceType'), r.get('Surface'), r.get('Track'),
                                 r.get('RaceConditions1'),
-                                prob_above=r.get('_ProbAbove')), axis=1
+                                prob_above=r.get('_ProbAbove'),
+                                gate_rule=r.get('GateRule')), axis=1
     )
     scored['GreenFlag'] = scored.apply(
         lambda r: green_flag(r.get('DTSOdds'), r.get('_MLCmp'),

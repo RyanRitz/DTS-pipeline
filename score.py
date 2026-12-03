@@ -127,7 +127,8 @@ def _score_dirt(df: pd.DataFrame, coeff_dir: Path, config) -> pd.DataFrame:
     """
     # GP dirt (frozen 2026-12-01): a per-TRACK dirt model layered over whatever
     # family the track resolves to. Checked FIRST because that family may be KEE_OCT.
-    if getattr(config, "DIRT_GP", False):
+    # GP all-weather (frozen 2026-12-02) rides the same overlay (AW_GP).
+    if getattr(config, "DIRT_GP", False) or getattr(config, "AW_GP", False):
         return _score_dirt_gp(df, coeff_dir, config)
     return _score_dirt_family(df, coeff_dir, config)
 
@@ -1290,15 +1291,35 @@ def _score_dirt_gp(df: pd.DataFrame, coeff_dir: Path, config) -> pd.DataFrame:
     result = _score_dirt_family(df, coeff_dir, config)
     if "predicted" not in result.columns:
         result["predicted"] = np.nan
-    sub = df[gp_dirt_domain(df)]
-    if len(sub):
-        key_cols = ["Track", "Date", "Race", "HorseName"]
+    # Overlays (disjoint domains), each gated by its own per-track flag:
+    #   DIRT_GP -> true dirt non-maiden (score_gp_dirt)
+    #   AW_GP   -> Tapeta non-maiden (score_gp_aw, frozen 2026-12-02); its rows
+    #              also get GateRule='GP_AW' so output.best_bet_flag applies the
+    #              GP all-weather gold rule. MO stays on the fallback.
+    key_cols = ["Track", "Date", "Race", "HorseName"]
+    overlays = []
+    if getattr(config, "DIRT_GP", False):
+        overlays.append(("dirt", gp_dirt_domain(df),
+                         lambda s: score_gp_dirt(s, coeff_dir, normalize=False)))
+    if getattr(config, "AW_GP", False):
+        from score_gp_aw import score_gp_aw, gp_aw_domain
+        overlays.append(("aw", gp_aw_domain(df),
+                         lambda s: score_gp_aw(s, coeff_dir, normalize=False)))
+    for name, mask, fn in overlays:
+        sub = df[mask]
+        if not len(sub):
+            continue
         gp = sub[key_cols].copy()
-        gp["_gp_pred"] = score_gp_dirt(sub, coeff_dir, normalize=False).values
+        gp["_gp_pred"] = fn(sub).values
         gp = gp.drop_duplicates(subset=key_cols)
         result = result.merge(gp, on=key_cols, how="left", indicator="_gp_in")
         in_dom = result["_gp_in"] == "both"
         result.loc[in_dom, "predicted"] = result.loc[in_dom, "_gp_pred"]
+        if name == "aw":
+            if "GateRule" not in result.columns:
+                result["GateRule"] = None
+            result["GateRule"] = result["GateRule"].astype(object)
+            result.loc[in_dom, "GateRule"] = "GP_AW"
         result = result.drop(columns=["_gp_pred", "_gp_in"])
     result["model"] = 1
     return result

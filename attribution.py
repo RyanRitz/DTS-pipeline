@@ -791,6 +791,22 @@ except Exception:                      # module absent
     _GPD_GRP = FEATURE_GROUPS
 
 # ---------------------------------------------------------------------------
+# GP.AllWeather.NonMaiden twin (parity with score.py's AW_GP overlay, 2026-12-02)
+# ---------------------------------------------------------------------------
+try:
+    from attribution_gp_aw import (
+        GP_AW_FEATURE_GROUPS, GP_AW_SYNONYMS, load_gp_aw_attr_betas,
+    )
+    _GPA_SYN = {**SYNONYMS, **GP_AW_SYNONYMS}
+    _GPA_GRP = {**FEATURE_GROUPS, **GP_AW_FEATURE_GROUPS}
+except Exception:                      # module absent
+    GP_AW_FEATURE_GROUPS = {}
+    GP_AW_SYNONYMS = {}
+    load_gp_aw_attr_betas = lambda _cd: {}
+    _GPA_SYN = SYNONYMS
+    _GPA_GRP = FEATURE_GROUPS
+
+# ---------------------------------------------------------------------------
 # DMR.Maiden config-F twin (parity with score.py's MAIDEN_CONFIGF branch)
 # ---------------------------------------------------------------------------
 # score_dmr_maiden blends, per horse, mean(cell, surface-parent, racetype-parent,
@@ -1015,9 +1031,15 @@ def add_attributions(
         if getattr(config, "DIRT_GP", False) else None
     )
 
+    # GP all-weather twin: the TRACK's AW_GP overlay (Tapeta, non-maiden).
+    gp_aw_betas = (
+        load_gp_aw_attr_betas(coeff_dir)
+        if getattr(config, "AW_GP", False) else None
+    )
+
     if (not any(coeff_sets.values()) and not configf_betas
             and not maiden_configf_betas and not gp_turf_betas
-            and not gp_dirt_betas):
+            and not gp_dirt_betas and not gp_aw_betas):
         logger.warning("attribution: no coefficient files loaded — skipping")
         return df
 
@@ -1036,7 +1058,11 @@ def add_attributions(
 
         # config-F turf twin: parity with score.py's TURF_CONFIGF branch.
         use_configf = (model_id == 2 and configf_betas)
-        if model_id == 1 and gp_dirt_betas and _gp_dirt_race(rg):
+        if model_id == 1 and gp_aw_betas and _gp_aw_race(rg):
+            # GP all-weather twin: parity with score.py's AW_GP overlay.
+            attributions = _compute_attributions_gp_aw(rg, gp_aw_betas)
+            pool_map = _GPA_SYN
+        elif model_id == 1 and gp_dirt_betas and _gp_dirt_race(rg):
             # GP dirt twin: parity with score.py's DIRT_GP branch.
             attributions = _compute_attributions_gp_dirt(rg, gp_dirt_betas)
             pool_map = _GPD_SYN
@@ -1565,6 +1591,49 @@ def _compute_attributions_gp_turf(race_df, betas: dict):
     return _rank_contributions(
         race_df, contrib_rows, all_feats,
         synonyms=_GP_SYN, feature_groups=_GP_GRP,
+    )
+
+
+def _gp_aw_race(race_df) -> bool:
+    """True when this race is in the GP all-weather model's domain -- the same
+    mask the AW overlay in score._score_dirt_gp overwrites `predicted` on."""
+    try:
+        from score_gp_aw import gp_aw_domain
+        return bool(gp_aw_domain(race_df).all())
+    except Exception:
+        return False
+
+
+def _compute_attributions_gp_aw(race_df, betas: dict):
+    """
+    GP.AllWeather.NonMaiden attribution -- the twin of score_gp_aw.
+
+    One logistic model, so the per-feature contribution is coef * value. The six
+    segment-switched variables are 0 outside their segment and races are all
+    sprint or all route, so they contribute nothing off-segment. Uses the SCOPED
+    GP AW synonym / group maps so nothing leaks into the other families.
+    """
+    b = (betas or {}).get("core")
+    if not b:
+        return None
+    all_feats = [f for f in sorted(k for k in b if k not in EXCLUDE) if f in race_df.columns]
+    if not all_feats:
+        return None
+    contrib_rows = {}
+    for idx in race_df.index:
+        row = race_df.loc[idx]
+        contrib = {}
+        for f in all_feats:
+            v = row.get(f)
+            try:
+                fv = 0.0 if pd.isna(v) else float(v)
+            except (TypeError, ValueError):
+                fv = 0.0
+            contrib[f] = b[f] * fv
+        contrib_rows[idx] = contrib
+    return _rank_contributions(
+        race_df, contrib_rows, all_feats,
+        synonyms=_GPA_SYN, feature_groups=_GPA_GRP,
     )
 
 

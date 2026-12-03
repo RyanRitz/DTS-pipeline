@@ -355,6 +355,15 @@ def setup_registry(config) -> None:
     register_track_dirt_model("GP",  "GP")
     register_track_dirt_model("GPX", "GP")
 
+    # GP ALL-WEATHER (Tapeta, non-maiden) -- frozen 2026-12-02 one-model
+    # (frozen_aw_core_onemodel_20261202). coef_gp_aw_2026_core.csv in COEFF_DIR;
+    # scored by the AW overlay in score._score_dirt_gp, attributed by
+    # attribution._compute_attributions_gp_aw, gold gate output.best_bet_flag
+    # (GateRule 'GP_AW'). MO on Tapeta stays on the fallback.
+    from model_registry import register_track_aw_model
+    register_track_aw_model("GP",  "GP")
+    register_track_aw_model("GPX", "GP")
+
     # ──────────────────────────────────────────────────────────────────────
     state = list_registered()
     logger.info(
