@@ -150,7 +150,10 @@ def _compute_prerequisites(df: pd.DataFrame) -> pd.DataFrame:
 
     # --- Claimed in race indicators ---
     for i in range(1, 11):
-        cc = df.get(f"ClaimedCode{i}", pd.Series("", index=df.index)).fillna("")
+        # the DRF column is 'Claimedcode{i}' (lower-case c); match it either way
+        # (5.sas: claimedinrace{i} = 1 if Claimedcode{i} = 'c')
+        cc = df.get(f"Claimedcode{i}", df.get(f"ClaimedCode{i}", pd.Series("", index=df.index)))
+        cc = cc.fillna("").astype(str).str.strip().str.lower()
         df[f"claimedinrace{i}"] = (cc == "c").astype(int)
     df["claimedinlast3"] = df[[f"claimedinrace{i}" for i in range(1, 4)]].sum(axis=1)
     df["claimedinlast6"] = df[[f"claimedinrace{i}" for i in range(1, 7)]].sum(axis=1)

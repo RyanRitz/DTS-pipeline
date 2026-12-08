@@ -364,6 +364,15 @@ def setup_registry(config) -> None:
     register_track_aw_model("GP",  "GP")
     register_track_aw_model("GPX", "GP")
 
+    # GP MAIDEN (M, S, MO on dirt, turf and Tapeta) -- frozen 2026-12-07
+    # (frozen_mdn_20261207). coef_gp_mdn_2026_{s,r,d,t,aw,clm,nc}.csv in COEFF_DIR
+    # (the _core file is reference only). Overlaid in score.run_scoring
+    # (_overlay_maiden_gp), attributed by attribution._compute_attributions_gp_mdn.
+    # Plain gold gate (the production default). Every track condition is scored.
+    from model_registry import register_track_maiden_model
+    register_track_maiden_model("GP",  "GP")
+    register_track_maiden_model("GPX", "GP")
+
     # ──────────────────────────────────────────────────────────────────────
     state = list_registered()
     logger.info(

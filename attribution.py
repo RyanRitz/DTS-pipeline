@@ -807,6 +807,23 @@ except Exception:                      # module absent
     _GPA_GRP = FEATURE_GROUPS
 
 # ---------------------------------------------------------------------------
+# GP.Maiden twin (parity with score.py's MAIDEN_GP overlay, 2026-12-07)
+# ---------------------------------------------------------------------------
+try:
+    from attribution_gp_mdn import (
+        GP_MDN_FEATURE_GROUPS, GP_MDN_SYNONYMS, GP_MDN_SWITCH, load_gp_mdn_attr_betas,
+    )
+    _GPM_SYN = {**SYNONYMS, **GP_MDN_SYNONYMS}
+    _GPM_GRP = {**FEATURE_GROUPS, **GP_MDN_FEATURE_GROUPS}
+except Exception:                      # module absent
+    GP_MDN_FEATURE_GROUPS = {}
+    GP_MDN_SYNONYMS = {}
+    GP_MDN_SWITCH = {}
+    load_gp_mdn_attr_betas = lambda _cd: {}
+    _GPM_SYN = SYNONYMS
+    _GPM_GRP = FEATURE_GROUPS
+
+# ---------------------------------------------------------------------------
 # DMR.Maiden config-F twin (parity with score.py's MAIDEN_CONFIGF branch)
 # ---------------------------------------------------------------------------
 # score_dmr_maiden blends, per horse, mean(cell, surface-parent, racetype-parent,
@@ -1037,9 +1054,15 @@ def add_attributions(
         if getattr(config, "AW_GP", False) else None
     )
 
+    # GP maiden twin: the TRACK's MAIDEN_GP overlay (M, S, MO, every surface).
+    gp_mdn_betas = (
+        load_gp_mdn_attr_betas(coeff_dir)
+        if getattr(config, "MAIDEN_GP", False) else None
+    )
+
     if (not any(coeff_sets.values()) and not configf_betas
             and not maiden_configf_betas and not gp_turf_betas
-            and not gp_dirt_betas and not gp_aw_betas):
+            and not gp_dirt_betas and not gp_aw_betas and not gp_mdn_betas):
         logger.warning("attribution: no coefficient files loaded — skipping")
         return df
 
@@ -1058,7 +1081,11 @@ def add_attributions(
 
         # config-F turf twin: parity with score.py's TURF_CONFIGF branch.
         use_configf = (model_id == 2 and configf_betas)
-        if model_id == 1 and gp_aw_betas and _gp_aw_race(rg):
+        if model_id == 3 and gp_mdn_betas and _gp_mdn_race(rg):
+            # GP maiden twin: parity with score.py's MAIDEN_GP overlay.
+            attributions = _compute_attributions_gp_mdn(rg, gp_mdn_betas)
+            pool_map = _GPM_SYN
+        elif model_id == 1 and gp_aw_betas and _gp_aw_race(rg):
             # GP all-weather twin: parity with score.py's AW_GP overlay.
             attributions = _compute_attributions_gp_aw(rg, gp_aw_betas)
             pool_map = _GPA_SYN
@@ -1591,6 +1618,74 @@ def _compute_attributions_gp_turf(race_df, betas: dict):
     return _rank_contributions(
         race_df, contrib_rows, all_feats,
         synonyms=_GP_SYN, feature_groups=_GP_GRP,
+    )
+
+
+def _gp_mdn_race(race_df) -> bool:
+    """True when this race is in the GP maiden suite's domain (M, S, MO)."""
+    try:
+        from score_gp_mdn import gp_mdn_domain
+        return bool(gp_mdn_domain(race_df).all())
+    except Exception:
+        return False
+
+
+def _compute_attributions_gp_mdn(race_df, betas: dict):
+    """
+    GP.Maiden attribution -- the twin of score_gp_mdn.
+
+    Each horse is routed to its surface, distance and class cells
+    (score_gp_mdn.gp_mdn_route); a feature's contribution is the mean of
+    coef*value over those three cells (0 in a cell that lacks it), mirroring the
+    probability mean. Experience-switched variables (GP_MDN_SWITCH: E = has
+    raced, F = first-time starter) speak only for their group: out-of-group
+    horses get the in-group mean contribution, so they sit exactly at the race
+    average for that variable. Uses the SCOPED GP maiden synonym / group maps.
+    """
+    if not betas:
+        return None
+    from score_gp_mdn import gp_mdn_route
+    all_feats = set()
+    for b in betas.values():
+        all_feats.update(k for k in b.keys() if k not in EXCLUDE)
+    all_feats = [f for f in sorted(all_feats) if f in race_df.columns]
+    if not all_feats:
+        return None
+    sk, dk, ck = gp_mdn_route(race_df)
+    contrib_rows = {}
+    for idx in race_df.index:
+        row = race_df.loc[idx]
+        keys = [k for k in (sk[idx], dk[idx], ck[idx]) if isinstance(k, str) and k in betas]
+        contrib = {f: 0.0 for f in all_feats}
+        for f in all_feats:
+            v = row.get(f)
+            try:
+                fv = 0.0 if pd.isna(v) else float(v)
+            except (TypeError, ValueError):
+                fv = 0.0
+            for k in keys:
+                c = betas[k].get(f)
+                if c is not None:
+                    contrib[f] += c * fv
+            if keys:
+                contrib[f] /= float(len(keys))
+        contrib_rows[idx] = contrib
+    if not contrib_rows:
+        return None
+    fts = pd.to_numeric(race_df.get("fts_gpm26", pd.Series(0.0, index=race_df.index)),
+                        errors="coerce").fillna(0.0)
+    for f, grp_sw in GP_MDN_SWITCH.items():
+        if f not in all_feats:
+            continue
+        ingrp = (fts == 0) if grp_sw == "E" else (fts == 1)
+        ins = [i for i in race_df.index if ingrp[i]]
+        fill = (sum(contrib_rows[i][f] for i in ins) / len(ins)) if ins else 0.0
+        for i in race_df.index:
+            if not ingrp[i]:
+                contrib_rows[i][f] = fill
+    return _rank_contributions(
+        race_df, contrib_rows, all_feats,
+        synonyms=_GPM_SYN, feature_groups=_GPM_GRP,
     )
 
 

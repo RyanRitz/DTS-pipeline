@@ -168,6 +168,15 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
     except Exception as e:                       # never let this break the base pipeline
         logger.warning(f"  GP all-weather var layer skipped: {e}")
 
+    # GP maiden variables (frozen 2026-12-07). All-new names (plus the
+    # experience switches), so inert for every other family. Runs last: it
+    # reuses variables from the model_vars, GP turf, dirt and AW layers.
+    try:
+        from gp_mdn_vars import build_gp_mdn_vars
+        df = build_gp_mdn_vars(df)
+    except Exception as e:                       # never let this break the base pipeline
+        logger.warning(f"  GP maiden var layer skipped: {e}")
+
     logger.info(f"  Features engineered: {len(df.columns)} total columns")
     return df
 

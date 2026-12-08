@@ -61,6 +61,12 @@ def run_scoring(df: pd.DataFrame, coeff_dir: str | Path, config) -> pd.DataFrame
     # Combine all segments
     validated = _combine_segments(dirt_df, turf_df, maiden_df, df)
 
+    # GP maiden (frozen 2026-12-07): one suite for M, S and MO on every surface.
+    # The family paths split those races across segments (MO scores as dirt or
+    # turf), so the overlay runs here, on the combined rows.
+    if getattr(config, "MAIDEN_GP", False):
+        validated = _overlay_maiden_gp(validated, df, coeff_dir)
+
     # Dual-entry handling and final probability normalization
     validated = _normalize_probabilities(validated)
 
@@ -1323,3 +1329,37 @@ def _score_dirt_gp(df: pd.DataFrame, coeff_dir: Path, config) -> pd.DataFrame:
         result = result.drop(columns=["_gp_pred", "_gp_in"])
     result["model"] = 1
     return result
+
+
+def _overlay_maiden_gp(validated: pd.DataFrame, df: pd.DataFrame, coeff_dir: Path) -> pd.DataFrame:
+    """GP MAIDEN scorer (ported 2026-12-07; models frozen 2026-12-07).
+
+    Every GP race with RaceType M, S or MO, on dirt, turf or Tapeta, gets the
+    plain mean of its surface, distance and class cell probabilities
+    (score_gp_mdn; coef_gp_mdn_2026_{s,r,d,t,aw,clm,nc}.csv). RAW blend: the
+    within-race normalization happens once in _normalize_probabilities.
+
+    Each horse keeps ONE combined row (the first of its segment copies) with
+    predicted overwritten and model = 3, so the attribution twin and the plain
+    gold gate apply. Rows outside the domain are untouched. A missing model
+    variable raises (score_gp_mdn._check_inputs).
+
+    Isolation: only runs when the TRACK is registered for it
+    (model_registry.register_track_maiden_model -> config.MAIDEN_GP)."""
+    from score_gp_mdn import score_gp_mdn, gp_mdn_domain
+    sub = df[gp_mdn_domain(df)]
+    if not len(sub):
+        return validated
+    key = ["Track", "Date", "Race", "HorseName"]
+    gp = sub[key].copy()
+    gp["_mdn_pred"] = score_gp_mdn(sub, coeff_dir, normalize=False).values
+    gp = gp.drop_duplicates(subset=key)
+    v = validated.merge(gp, on=key, how="left", indicator="_mdn_in")
+    dom = v["_mdn_in"] == "both"
+    v = v[~dom | ~v.duplicated(subset=key)].copy()
+    dom = v["_mdn_in"] == "both"
+    v.loc[dom, "predicted"] = v.loc[dom, "_mdn_pred"]
+    v.loc[dom, "model"] = 3
+    if "GateRule" in v.columns:
+        v.loc[dom, "GateRule"] = None
+    return v.drop(columns=["_mdn_pred", "_mdn_in"]).reset_index(drop=True)

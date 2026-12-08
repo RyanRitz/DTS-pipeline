@@ -125,6 +125,9 @@ class ScoringConfig:
     # the gold gate via the GateRule column). Per TRACK via
     # register_track_aw_model (2026-12-02).
     AW_GP: Optional[bool] = None
+    # GP maiden flag (read by score.run_scoring and attribution). Per TRACK via
+    # register_track_maiden_model (2026-12-07): M, S and MO on every surface.
+    MAIDEN_GP: Optional[bool] = None
 
     # Family-specific maiden ensemble (None => legacy KEE maiden blend)
     MAIDEN_ENSEMBLE: Optional[list] = None
@@ -168,6 +171,8 @@ _TRACK_DIRT_MODEL: dict[str, str] = {}
 _KNOWN_DIRT_MODELS = {"GP"}
 _TRACK_AW_MODEL: dict[str, str] = {}
 _KNOWN_AW_MODELS = {"GP"}
+_TRACK_MAIDEN_MODEL: dict[str, str] = {}
+_KNOWN_MAIDEN_MODELS = {"GP"}
 # Season -> family for the DEFAULT fallback, so unmodeled tracks (Churchill,
 # etc.) also follow the meet: Spring uses KEE, Fall uses KEE_OCT. Consulted
 # only when a track has no explicit family/seasonal mapping AND a race_date is
@@ -286,6 +291,19 @@ def register_track_aw_model(track: str, aw_model: str) -> None:
     _TRACK_AW_MODEL[track.upper()] = aw_model
 
 
+def register_track_maiden_model(track: str, maiden_model: str) -> None:
+    """Give one track its own maiden model (RaceType M, S and MO, every surface)
+    without creating a family. Currently the only model is "GP" (score_gp_mdn:
+    mean of the surface, distance and class cells)."""
+    maiden_model = maiden_model.upper()
+    if maiden_model not in _KNOWN_MAIDEN_MODELS:
+        raise ValueError(
+            f"Unknown per-track maiden model {maiden_model!r}. "
+            f"Known: {sorted(_KNOWN_MAIDEN_MODELS)}"
+        )
+    _TRACK_MAIDEN_MODEL[track.upper()] = maiden_model
+
+
 def register_track_seasonal(track: str, season_map: dict) -> None:
     """Map a track to different families by SEASON, e.g.
         register_track_seasonal("KEE", {"apr": "KEE_APR", "oct": "KEE_OCT"})
@@ -402,6 +420,7 @@ def get_scoring_models(track: str, underlying_config: Any, race_date=None) -> Sc
         TURF_GP=(_TRACK_TURF_MODEL.get(track.upper()) == "GP") or None,
         DIRT_GP=(_TRACK_DIRT_MODEL.get(track.upper()) == "GP") or None,
         AW_GP=(_TRACK_AW_MODEL.get(track.upper()) == "GP") or None,
+        MAIDEN_GP=(_TRACK_MAIDEN_MODEL.get(track.upper()) == "GP") or None,
         MAIDEN_ENSEMBLE=fam.maiden_ensemble,
         MAIDEN_CONFIGF=fam.maiden_configf,
         _underlying=underlying_config,
@@ -417,6 +436,7 @@ def list_registered() -> dict:
         "track_turf_models": dict(_TRACK_TURF_MODEL),
         "track_dirt_models": dict(_TRACK_DIRT_MODEL),
         "track_aw_models": dict(_TRACK_AW_MODEL),
+        "track_maiden_models": dict(_TRACK_MAIDEN_MODEL),
     }
 
 
