@@ -1032,9 +1032,11 @@ def _kee_oct26_dirt_vars(df: pd.DataFrame) -> pd.DataFrame:
     ijk = gi("IJKYatDisJkyonTurfEPS")
     df["IJKYatDisJkyonTurfEPS_keeom"] = np.clip(np.where(ijk.isna(), 1.0, ijk), 0.25, 2.0)
 
-    # Months_oldKOct26 — clip +/-36, NO missing fill (missing stays missing)
+    # Months_oldKOct26 — clip +/-36; missing (birth date missing in the DRF) -> 0,
+    # the field average (guard added 2026-12-09 in AllModelVars.sas, both defs)
     xmo = gi("xMonths_old")
-    df["Months_oldKOct26"] = np.where(xmo >= 36, 36, np.where(xmo <= -36, -36, xmo))
+    df["Months_oldKOct26"] = np.where(xmo.isna(), 0.0,
+                                      np.where(xmo >= 36, 36, np.where(xmo <= -36, -36, xmo)))
 
     # xStartsLTReccut — clip +/-30, missing stays missing
     xslt = gi("xStartsLTRec")

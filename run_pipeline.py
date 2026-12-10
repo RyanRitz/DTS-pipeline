@@ -852,12 +852,13 @@ def run_scoring(
     # Harness (standardbred) never appears here: it's a separate data product
     # (USTA), not in BRISnet TB DRFs. Scoring a non-TB race with the TB model
     # produces garbage, so drop any row whose breed is explicitly non-TB.
-    # "TB" and blank are kept — blank guards against a legitimate TB card with
-    # a missing breed field. The check is per-row, so a mixed TB/QH card keeps
-    # only its thoroughbred races (the QH races drop out, like scratches).
+    # Only "TB" is scored; blank or any other value is not (2026-12-10, per the
+    # pooled-model routing note: every model was fitted on BreedType = TB). The
+    # check is per-row, so a mixed TB/QH card keeps only its thoroughbred races
+    # (the QH races drop out, like scratches).
     if "BreedTypeifavailable" in df.columns:
-        _breed = df["BreedTypeifavailable"].astype(str).str.upper().str.strip()
-        _keep = _breed.isin(["TB", ""])
+        _breed = df["BreedTypeifavailable"].fillna("").astype(str).str.upper().str.strip()
+        _keep = _breed.eq("TB")
         _n_drop = int((~_keep).sum())
         if _n_drop:
             _dropped = sorted(set(_breed[~_keep]))
@@ -889,6 +890,10 @@ def run_scoring(
         _jump_re = (r"STEEPLECHASE|HURDLE|TIMBER|OVER FENCES|OVER HURDLES|"
                     r"NATIONAL FENCE")
         _is_jump = _rc_text.str.contains(_jump_re, regex=True, na=False)
+        # BRISnet codes a jump race's scheduled surface 's' (2026-12-10: the
+        # Laurel 6/21 R2 steeplechase never says so in its conditions text).
+        if "Surface" in df.columns:
+            _is_jump = _is_jump | df["Surface"].fillna("").astype(str).str.strip().str.upper().eq("S")
         _n_jump = int(_is_jump.sum())
         if _n_jump:
             _jraces = (sorted(set(df.loc[_is_jump, "Race"].dropna()
@@ -904,6 +909,25 @@ def run_scoring(
                 f"  Jump filter: no flat races left for {track} {race_date} — "
                 f"skipping (all-jumps card)."
             )
+            return SKIP_CARD
+
+    # ── 4a4. Exclude dashes under 900 yards (e.g. Mountaineer 2f races) ───
+    # No DTS model was fitted on them. abs(): "about" distances are negative.
+    if "Distanceinyards" in df.columns:
+        _yds = _pd.to_numeric(df["Distanceinyards"], errors="coerce").abs()
+        _is_dash = _yds < 900
+        _n_dash = int(_is_dash.sum())
+        if _n_dash:
+            _draces = (sorted(set(df.loc[_is_dash, "Race"].dropna()
+                                  .astype("Int64").astype(int)))
+                       if "Race" in df.columns else [])
+            log.warning(
+                f"  Dash filter: dropped {_n_dash} row(s) under 900 yards "
+                f"(races={_draces}). No DTS model covers them."
+            )
+            df = df[~_is_dash].reset_index(drop=True)
+        if df.empty:
+            log.warning(f"  Dash filter: no races left for {track} {race_date} — skipping.")
             return SKIP_CARD
 
     # ── 4b. Synthetic / all-weather surface → score on the dirt model ────
