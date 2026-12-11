@@ -1098,19 +1098,23 @@ def _apply_model_specific_vars(df: pd.DataFrame) -> pd.DataFrame:
         df["xauctpcm"] = df["xauctpcm"] / 10000
 
     # ---- Trainer top 2 stat composite ----
+    # FIXED 2026-12-10 (Ryan): the schema spells 'KeyStatofstarts{i}' (lower-case s);
+    # the old 'KeyStatofStarts{i}' matched nothing, so neither column was ever built.
+    # SAS (AllModelVars 728-733): sum(of I1, I2) skips a missing term, and
+    # "if x < .75 then x = .75" also catches a missing x, so the result is never missing.
     for out, ks1, ks2, ks3, lo, hi in [
-        ("trnrtop2stat_keeom", "KeyStatofStarts1", "KeyStatofStarts2", None, 0.75, 3.25),
-        ("trnrtop2stat_dmrd",  "KeyStatofStarts1", "KeyStatofStarts2", None, 0.75, 3.25),
+        ("trnrtop2stat_keeom", "KeyStatofstarts1", "KeyStatofstarts2", None, 0.75, 3.25),
+        ("trnrtop2stat_dmrd",  "KeyStatofstarts1", "KeyStatofstarts2", None, 0.75, 3.25),
     ]:
         if all(c in df.columns for c in [ks1, ks2, "IKeyStatWinpct1", "IKeyStatWinpct2"]):
-            cond_both = (df[ks1] >= 10) & (df[ks2] >= 10)
-            cond_ks2  = (df[ks2] >= 10) & ~cond_both
-            cond_ks1  = (df[ks1] >= 10) & ~cond_both & ~cond_ks2
-            df[out] = np.where(cond_both,
-                         df["IKeyStatWinpct1"] + df["IKeyStatWinpct2"],
-                     np.where(cond_ks2, df["IKeyStatWinpct2"],
-                     np.where(cond_ks1, df["IKeyStatWinpct1"], 1.0)))
-            df[out] = df[out].clip(lo, hi)
+            _k1 = pd.to_numeric(df[ks1], errors="coerce"); _k2 = pd.to_numeric(df[ks2], errors="coerce")
+            _i1 = pd.to_numeric(df["IKeyStatWinpct1"], errors="coerce")
+            _i2 = pd.to_numeric(df["IKeyStatWinpct2"], errors="coerce")
+            _s12 = np.where(_i1.isna() & _i2.isna(), np.nan, _i1.fillna(0) + _i2.fillna(0))
+            _t = np.where((_k1 >= 10) & (_k2 >= 10), _s12,
+                 np.where(_k2 >= 10, _i2, np.where(_k1 >= 10, _i1, 1.0)))
+            _t = np.asarray(_t, dtype=float)
+            df[out] = np.where(np.isnan(_t), lo, np.clip(_t, lo, hi))
 
     logger.info("  Block 8 transforms complete")
     return df

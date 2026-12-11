@@ -86,15 +86,19 @@ def build_pl_dirt_vars(df: pd.DataFrame) -> pd.DataFrame:
     icm = _num(df, "ITrainerCurMtWPSpct"); tsm = _num(df, "TrainerStsCurrentMeet")
     new["trncmwps_sarm"] = S(np.where(tsm >= 3, np.where(icm.isna(), 1.0, np.clip(icm, 0.3, 2.0)), 1.0))
     st = _num(df, "StartsLTRecTodayTrack"); tw = _num(df, "xLTrecTodaytrackWPpct")
-    new["wpattrack_dmrd"] = S(np.where((st > 0) & (tw >= 0.33), 4.0, np.where((st > 0) & (tw < 0.33), -1.0, 0.0)))
+    # SAS: "xLTrec... < .33" is true for a missing value -> -1 when the horse has started here
+    new["wpattrack_dmrd"] = S(np.where((st > 0) & (tw >= 0.33), 4.0,
+                                       np.where((st > 0) & ((tw < 0.33) | tw.isna()), -1.0, 0.0)))
     r9 = _num(df, "R9").fillna(0); r10 = _num(df, "R10").fillna(0); r11 = _num(df, "R11").fillna(0)
     new["xJkyTrnWP_gpmd26"] = _center(df, (r10 + r11 + 2) / (r9 + 10))
     new["xSpdLR_gpd26"] = _fill_clip(_num(df, "xBRISSpeedRating1"), -3.5, -12, 10)
     k1 = _num(df, "KeyStatofstarts1"); k2 = _num(df, "KeyStatofstarts2")
     i1 = _num(df, "IKeyStatWinpct1"); i2 = _num(df, "IKeyStatWinpct2")
     both = (k1 >= 10) & (k2 >= 10)
-    t2 = np.where(both, i1 + i2, np.where(k2 >= 10, i2, np.where(k1 >= 10, i1, 1.0)))
-    new["trnrtop2stat_pld26"] = S(np.clip(t2, 0.75, 3.25))   # SAS: missing sum stays . -> clip keeps NaN
+    s12 = np.where(i1.isna() & i2.isna(), np.nan, i1.fillna(0) + i2.fillna(0))   # SAS sum(of ...)
+    t2 = np.asarray(np.where(both, s12, np.where(k2 >= 10, i2, np.where(k1 >= 10, i1, 1.0))), dtype=float)
+    # SAS "if x < .75 then x = .75" also catches a missing x (missing sorts low)
+    new["trnrtop2stat_pld26"] = S(np.where(np.isnan(t2), 0.75, np.clip(t2, 0.75, 3.25)))
 
     # xLpLikeD_gpd26: late pace in the 2 most recent like-condition dirt lines
     today = _num(df, "Distanceinyards").to_numpy(dtype=float)
@@ -112,7 +116,8 @@ def build_pl_dirt_vars(df: pd.DataFrame) -> pd.DataFrame:
 
     # ---- section 9 ----------------------------------------------------------
     bt = _num(df, "BRISSpeedTT_indr"); xb = _num(df, "xBestBRISSpeedTodaysTrack")
-    new["xBRIStrk_pld26"] = S(np.where(bt < 3, 0.0, np.where(xb.isna(), 2.0, np.clip(xb, -10, 12))))
+    # SAS: "BRISSpeedTT_indr < 3" is true for a missing count
+    new["xBRIStrk_pld26"] = S(np.where(bt.isna() | (bt < 3), 0.0, np.where(xb.isna(), 2.0, np.clip(xb, -10, 12))))
     p3 = pd.concat([_num(df, f"xPurse{i}") for i in (1, 2, 3)], axis=1).mean(axis=1)
     new["xpurse3_plds26"] = S(np.where(p3.isna(), 0.0, np.clip(p3, -15000, 40000) / 1000))
     new["dropAng_pldr26"] = S(((_num(df, "HC_Dropsoffwin") == 1) | (_num(df, "HC_Dropsoffclaim") == 1)).astype(float))
