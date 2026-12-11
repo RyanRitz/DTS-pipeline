@@ -67,6 +67,11 @@ def run_scoring(df: pd.DataFrame, coeff_dir: str | Path, config) -> pd.DataFrame
     if getattr(config, "MAIDEN_GP", False):
         validated = _overlay_maiden_gp(validated, df, coeff_dir)
 
+    # Pooled dirt (frozen 2026-12-10): dirt non-maiden races at every track
+    # without a flagship suite. Overlaid on the combined rows, like GP maiden.
+    if getattr(config, "PL_DIRT", False):
+        validated = _overlay_pl_dirt(validated, df, coeff_dir)
+
     # Dual-entry handling and final probability normalization
     validated = _normalize_probabilities(validated)
 
@@ -1363,3 +1368,38 @@ def _overlay_maiden_gp(validated: pd.DataFrame, df: pd.DataFrame, coeff_dir: Pat
     if "GateRule" in v.columns:
         v.loc[dom, "GateRule"] = None
     return v.drop(columns=["_mdn_pred", "_mdn_in"]).reset_index(drop=True)
+
+
+def _overlay_pl_dirt(validated: pd.DataFrame, df: pd.DataFrame, coeff_dir: Path) -> pd.DataFrame:
+    """POOLED DIRT scorer (ported 2026-12-10; models frozen 2026-12-10).
+
+    Dirt non-maiden races (scheduled surface D/d, not all-weather, RaceType not
+    M/S/MO) at every track that is not a registered flagship get the plain mean of
+    their distance, class and crossed cell probabilities (score_pl_dirt,
+    coef_pl_dirt_2026_*.csv); an unlisted race type gets the core model alone and is
+    logged. RAW blend: _normalize_probabilities normalizes once for all segments.
+
+    Each horse keeps ONE combined row (the first of its segment copies) with
+    predicted overwritten and model = 1, so the attribution twin and the plain gold
+    gate apply. Rows outside the domain are untouched. A missing model variable
+    raises (score_pl_dirt._check_inputs).
+
+    Isolation: only runs when the TRACK is not a flagship
+    (model_registry.register_flagship_tracks -> config.PL_DIRT)."""
+    from score_pl_dirt import score_pl_dirt, pl_dirt_domain
+    sub = df[pl_dirt_domain(df)]
+    if not len(sub):
+        return validated
+    key = ["Track", "Date", "Race", "HorseName"]
+    gp = sub[key].copy()
+    gp["_pl_pred"] = score_pl_dirt(sub, coeff_dir, normalize=False).values
+    gp = gp.drop_duplicates(subset=key)
+    v = validated.merge(gp, on=key, how="left", indicator="_pl_in")
+    dom = v["_pl_in"] == "both"
+    v = v[~dom | ~v.duplicated(subset=key)].copy()
+    dom = v["_pl_in"] == "both"
+    v.loc[dom, "predicted"] = v.loc[dom, "_pl_pred"]
+    v.loc[dom, "model"] = 1
+    if "GateRule" in v.columns:
+        v.loc[dom, "GateRule"] = None
+    return v.drop(columns=["_pl_pred", "_pl_in"]).reset_index(drop=True)

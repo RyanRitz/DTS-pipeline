@@ -373,6 +373,16 @@ def setup_registry(config) -> None:
     register_track_maiden_model("GP",  "GP")
     register_track_maiden_model("GPX", "GP")
 
+    # POOLED DIRT (non-maiden) -- frozen 2026-12-10 (_POOLED\2026_Models\
+    # frozen_pldirt_20261210). Every track that is NOT listed here scores its dirt
+    # non-maiden races with the pooled blend (coef_pl_dirt_2026_*.csv; score.
+    # _overlay_pl_dirt; attribution._compute_attributions_pl_dirt; plain gold gate).
+    # That includes the tracks mapped above to the SAR / DMR families (AQU, BAQ, BEL,
+    # WO, MTH, SA, SUN, ZIA) and Churchill: their turf, all-weather and maiden
+    # races keep their family until the pooled turf / AW / maiden suites arrive.
+    from model_registry import register_flagship_tracks
+    register_flagship_tracks(["KEE", "SAR", "DMR", "GP", "GPX"])
+
     # ──────────────────────────────────────────────────────────────────────
     state = list_registered()
     logger.info(

@@ -824,6 +824,16 @@ except Exception:                      # module absent
     _GPM_GRP = FEATURE_GROUPS
 
 # ---------------------------------------------------------------------------
+# Pooled dirt twin (parity with score.py's PL_DIRT overlay, 2026-12-10)
+# ---------------------------------------------------------------------------
+try:
+    import attribution_pl_dirt as _apld
+    load_pl_dirt_attr_betas = _apld.load_pl_dirt_attr_betas
+except Exception:                      # module absent
+    _apld = None
+    load_pl_dirt_attr_betas = lambda _cd: {}
+
+# ---------------------------------------------------------------------------
 # DMR.Maiden config-F twin (parity with score.py's MAIDEN_CONFIGF branch)
 # ---------------------------------------------------------------------------
 # score_dmr_maiden blends, per horse, mean(cell, surface-parent, racetype-parent,
@@ -1055,6 +1065,11 @@ def add_attributions(
     )
 
     # GP maiden twin: the TRACK's MAIDEN_GP overlay (M, S, MO, every surface).
+    # Pooled dirt twin: the TRACK's PL_DIRT overlay (dirt non-maiden, non-flagship).
+    pl_dirt_betas = (
+        load_pl_dirt_attr_betas(coeff_dir)
+        if getattr(config, "PL_DIRT", False) else None
+    )
     gp_mdn_betas = (
         load_gp_mdn_attr_betas(coeff_dir)
         if getattr(config, "MAIDEN_GP", False) else None
@@ -1062,7 +1077,8 @@ def add_attributions(
 
     if (not any(coeff_sets.values()) and not configf_betas
             and not maiden_configf_betas and not gp_turf_betas
-            and not gp_dirt_betas and not gp_aw_betas and not gp_mdn_betas):
+            and not gp_dirt_betas and not gp_aw_betas and not gp_mdn_betas
+            and not pl_dirt_betas):
         logger.warning("attribution: no coefficient files loaded — skipping")
         return df
 
@@ -1081,7 +1097,11 @@ def add_attributions(
 
         # config-F turf twin: parity with score.py's TURF_CONFIGF branch.
         use_configf = (model_id == 2 and configf_betas)
-        if model_id == 3 and gp_mdn_betas and _gp_mdn_race(rg):
+        if model_id == 1 and pl_dirt_betas and _pl_dirt_race(rg):
+            # Pooled dirt twin: parity with score.py's PL_DIRT overlay.
+            attributions = _compute_attributions_pl_dirt(rg, pl_dirt_betas)
+            pool_map = {**SYNONYMS, **_apld.PL_DIRT_SYNONYMS}
+        elif model_id == 3 and gp_mdn_betas and _gp_mdn_race(rg):
             # GP maiden twin: parity with score.py's MAIDEN_GP overlay.
             attributions = _compute_attributions_gp_mdn(rg, gp_mdn_betas)
             pool_map = _GPM_SYN
@@ -1618,6 +1638,63 @@ def _compute_attributions_gp_turf(race_df, betas: dict):
     return _rank_contributions(
         race_df, contrib_rows, all_feats,
         synonyms=_GP_SYN, feature_groups=_GP_GRP,
+    )
+
+
+def _pl_dirt_race(race_df) -> bool:
+    """True when this race is in the pooled dirt domain (the overlay's mask)."""
+    try:
+        from score_pl_dirt import pl_dirt_domain
+        return bool(pl_dirt_domain(race_df).all())
+    except Exception:
+        return False
+
+
+def _compute_attributions_pl_dirt(race_df, betas: dict):
+    """
+    Pooled dirt attribution -- the twin of score_pl_dirt.
+
+    Each horse is routed to its distance, class and crossed cells
+    (score_pl_dirt.pl_dirt_route); a feature's contribution is the mean of
+    coef*value over those three cells (0 in a cell that lacks it), mirroring the
+    probability mean. An unlisted race type uses the core model alone. Uses the
+    SCOPED pooled synonym / group maps so nothing leaks into other families.
+    """
+    if not betas or _apld is None:
+        return None
+    from score_pl_dirt import pl_dirt_route
+    all_feats = set()
+    for b in betas.values():
+        all_feats.update(k for k in b.keys() if k not in EXCLUDE)
+    all_feats = [f for f in sorted(all_feats) if f in race_df.columns]
+    if not all_feats:
+        return None
+    dk, ck, xk, listed = pl_dirt_route(race_df)
+    contrib_rows = {}
+    for idx in race_df.index:
+        row = race_df.loc[idx]
+        keys = [dk[idx], ck[idx], xk[idx]] if listed[idx] else ["core"]
+        keys = [k for k in keys if k in betas]
+        contrib = {f: 0.0 for f in all_feats}
+        for f in all_feats:
+            v = row.get(f)
+            try:
+                fv = 0.0 if pd.isna(v) else float(v)
+            except (TypeError, ValueError):
+                fv = 0.0
+            for k in keys:
+                c = betas[k].get(f)
+                if c is not None:
+                    contrib[f] += c * fv
+            if keys:
+                contrib[f] /= float(len(keys))
+        contrib_rows[idx] = contrib
+    if not contrib_rows:
+        return None
+    return _rank_contributions(
+        race_df, contrib_rows, all_feats,
+        synonyms={**SYNONYMS, **_apld.PL_DIRT_SYNONYMS},
+        feature_groups={**FEATURE_GROUPS, **_apld.PL_DIRT_FEATURE_GROUPS},
     )
 
 

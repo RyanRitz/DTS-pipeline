@@ -177,6 +177,14 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
     except Exception as e:                       # never let this break the base pipeline
         logger.warning(f"  GP maiden var layer skipped: {e}")
 
+    # Pooled dirt variables (frozen 2026-12-10). All-new names, so inert for
+    # every other family. Runs after the GP maiden layer (reuses qspS_gpm26).
+    try:
+        from pl_dirt_vars import build_pl_dirt_vars
+        df = build_pl_dirt_vars(df)
+    except Exception as e:                       # never let this break the base pipeline
+        logger.warning(f"  Pooled dirt var layer skipped: {e}")
+
     logger.info(f"  Features engineered: {len(df.columns)} total columns")
     return df
 
