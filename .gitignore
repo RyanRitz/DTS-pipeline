@@ -22,6 +22,8 @@ diag_screenshot_*.png
 *.log
 pipeline_state.json
 pipeline_state.json.bak
+brisnet_login_state.json
+brisnet_login_PAUSED.flag
 *.bak
 
 # ===== Generated data & outputs (regenerated each run — keep OUT of Git) =====

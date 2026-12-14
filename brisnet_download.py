@@ -130,10 +130,12 @@ def _send_run_summary_email(downloaded: int, skipped: int) -> None:
     # A NOT_READY-only run is informational; don't say "failed".
     if any(f["kind"] == "ACCOUNT_LOCKED" for f in _FAILURES):
         subject = "URGENT: Brisnet account locked"
+    elif any(f["kind"] == "LOGIN_PAUSED" for f in _FAILURES):
+        subject = "Brisnet logins PAUSED (auto-guard tripped)"
     elif any(f["kind"] == "CRASH" for f in _FAILURES):
         subject = "Brisnet downloader crashed"
     elif any(f["kind"] == "LOGIN_FAILED" for f in _FAILURES):
-        subject = "Brisnet login failed"
+        subject = "Brisnet login failed (bad password or outage)"
     elif not real_failures and not_ready_count:
         # Only NOT_READY — informational, not an alarm
         subject = f"Brisnet downloader: {not_ready_count} card(s) not yet posted"
@@ -151,13 +153,13 @@ def _send_run_summary_email(downloaded: int, skipped: int) -> None:
 BASE_DIR     = Path(__file__).parent.resolve()
 DRS_URL      = "https://www.brisnet.com/product/data-files/DRS"
 LOGIN_URL    = "https://www.brisnet.com/product/login"
-OUTPUT_DIR   = Path(r"C:\Users\ryanr\Documents\BTSM\FullAutomation\DRF_Downloads")
+OUTPUT_DIR   = BASE_DIR / "DRF_Downloads"      # 2026-10-23: next to this script, so the same code runs on any machine
 LOG_FILE     = BASE_DIR / "brisnet_download.log"
 PRODUCT_CODE = "DRS"
 
 # Chrome 136+ refuses to use the live profile directly. We copy it once,
 # then point Selenium at the copy. Cookies/login state carry over.
-CHROME_LIVE_PROFILE = r"C:\Users\ryanr\AppData\Local\Google\Chrome\User Data\Default"
+CHROME_LIVE_PROFILE = os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\User Data\Default")   # 2026-10-23: machine-agnostic
 CHROME_PROFILE_COPY = BASE_DIR / "chrome_selenium_profile"
 
 # Load .env (BRISNET_USER, BRISNET_PASS)
@@ -448,9 +450,178 @@ def wait_for_angular_data(driver, timeout: int = 30) -> None:
     log.warning("[!] Angular data did not populate within timeout")
 
 
+
+def _ensure_window(driver) -> bool:
+    """Make sure the driver has a live window to navigate in.
+
+    2026-10-14..20: every nightly chart run died with
+    'no such window: target window already closed / web view not found'
+    (Chrome 155). The tab the session was driving had gone away, so the
+    typed re-login's driver.get() had nothing to navigate. Switch to any
+    surviving window, else open a fresh tab. Returns False only if the
+    browser process itself is gone (caller should rebuild the driver)."""
+    try:
+        driver.current_window_handle
+        driver.execute_script("return 1")
+        return True
+    except Exception:
+        pass
+    try:
+        handles = driver.window_handles
+    except Exception:
+        return False
+    for h in handles:
+        try:
+            driver.switch_to.window(h); driver.execute_script("return 1")
+            log.warning("[!] active tab was gone - switched to a surviving window")
+            return True
+        except Exception:
+            continue
+    try:
+        driver.switch_to.new_window("tab")
+        log.warning("[!] no live window - opened a fresh tab")
+        return True
+    except Exception as e:
+        log.error(f"[!] cannot obtain a window: {e}")
+        return False
+
+# ── Brisnet login circuit breaker ────────────────────────────────────────────
+# After LOGIN_BREAKER_THRESHOLD consecutive FAILED login attempts, automated
+# logins PAUSE: the run refuses to start and later runs skip entirely until a
+# human clears the pause (delete LOGIN_PAUSED_FLAG or run resume_brisnet.bat).
+# This protects the Brisnet account from a lockout. A Brisnet site OUTAGE shows
+# the SAME "incorrect username or password" error as a genuinely wrong password
+# (observed 2026-12-14), so we treat any repeated login failure the same way
+# and say so in the alert. State is per-machine (the downloader and CCF each
+# guard their own machine); resume is manual by design.
+LOGIN_BREAKER_THRESHOLD = 2
+LOGIN_STATE_FILE  = BASE_DIR / "brisnet_login_state.json"
+LOGIN_PAUSED_FLAG = BASE_DIR / "brisnet_login_PAUSED.flag"
+_PAUSE_ALERT_THROTTLE_H = 24
+
+_PAUSE_FLAG_TEXT = (
+    "Brisnet automated logins are PAUSED by the safety circuit breaker.\n\n"
+    "WHY: {reason}\n\n"
+    "This can mean the password in .env is wrong, OR Brisnet is having a\n"
+    "site/login outage (their login page shows the same error for both).\n\n"
+    "TO RESUME:\n"
+    "  1. Confirm you can log in at https://www.brisnet.com/product/login\n"
+    "     in a normal browser.\n"
+    "  2. If the password changed, update BRISNET_PASS in .env on this\n"
+    "     machine (and the other one).\n"
+    "  3. Delete THIS file, or double-click resume_brisnet.bat.\n\n"
+    "Until this file is deleted, the downloader and CCF jobs will NOT try to\n"
+    "log in, so they cannot lock the account.\n"
+)
+
+
+def _login_state_read() -> dict:
+    try:
+        return json.loads(LOGIN_STATE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {"consecutive_failures": 0, "last_alert_at": None}
+
+
+def _login_state_write(st: dict) -> None:
+    try:
+        LOGIN_STATE_FILE.write_text(json.dumps(st, indent=2), encoding="utf-8")
+    except Exception as e:
+        log.warning(f"[breaker] could not write {LOGIN_STATE_FILE.name}: {e}")
+
+
+def _login_is_paused() -> bool:
+    return LOGIN_PAUSED_FLAG.exists()
+
+
+def _login_pause_now(reason: str) -> None:
+    st = _login_state_read()
+    st["consecutive_failures"] = max(int(st.get("consecutive_failures", 0)),
+                                     LOGIN_BREAKER_THRESHOLD)
+    _login_state_write(st)
+    if not LOGIN_PAUSED_FLAG.exists():
+        try:
+            LOGIN_PAUSED_FLAG.write_text(_PAUSE_FLAG_TEXT.format(reason=reason),
+                                         encoding="utf-8")
+        except Exception as e:
+            log.warning(f"[breaker] could not write pause flag: {e}")
+    log.error(f"[breaker] CIRCUIT OPEN - Brisnet logins PAUSED ({reason})")
+    _record_failure(
+        "LOGIN_PAUSED",
+        f"Automated Brisnet logins are now PAUSED ({reason}). The jobs will "
+        f"skip login until you clear {LOGIN_PAUSED_FLAG.name} "
+        f"(or run resume_brisnet.bat) after fixing the password and/or "
+        f"confirming Brisnet is back up.",
+    )
+
+
+def _login_register_success() -> None:
+    st = _login_state_read()
+    if st.get("consecutive_failures"):
+        log.info("[breaker] login succeeded - resetting failure counter")
+    st["consecutive_failures"] = 0
+    _login_state_write(st)
+    if LOGIN_PAUSED_FLAG.exists():
+        try:
+            LOGIN_PAUSED_FLAG.unlink()
+            log.info("[breaker] cleared a stale pause flag after a good login")
+        except Exception:
+            pass
+
+
+def _login_register_failure() -> None:
+    st = _login_state_read()
+    n = int(st.get("consecutive_failures", 0)) + 1
+    st["consecutive_failures"] = n
+    _login_state_write(st)
+    log.warning(f"[breaker] login failure {n}/{LOGIN_BREAKER_THRESHOLD}")
+    if n >= LOGIN_BREAKER_THRESHOLD:
+        _login_pause_now(f"{n} consecutive failed login attempts")
+
+
+def _login_breaker_block_run() -> bool:
+    """True if this run must be skipped because logins are paused. Alerts at
+    most once per _PAUSE_ALERT_THROTTLE_H hours so daily runs do not spam."""
+    if not _login_is_paused():
+        return False
+    log.error(f"[breaker] Brisnet logins are PAUSED - skipping this run "
+              f"(clear {LOGIN_PAUSED_FLAG.name} / resume_brisnet.bat to resume)")
+    st = _login_state_read()
+    last = st.get("last_alert_at")
+    send = True
+    if last:
+        try:
+            delta = (datetime.now() - datetime.fromisoformat(last)).total_seconds()
+            send = delta > _PAUSE_ALERT_THROTTLE_H * 3600
+        except Exception:
+            send = True
+    if send:
+        st["last_alert_at"] = datetime.now().isoformat()
+        _login_state_write(st)
+        _record_failure(
+            "LOGIN_PAUSED",
+            f"Brisnet logins are still PAUSED; this run did not attempt a "
+            f"login. Clear {LOGIN_PAUSED_FLAG.name} (or run resume_brisnet.bat) "
+            f"once Brisnet is reachable and BRISNET_PASS in .env is correct.",
+        )
+    else:
+        log.info("[breaker] pause alert throttled (already alerted within "
+                 f"{_PAUSE_ALERT_THROTTLE_H}h)")
+    return True
+
+
+
 def try_typed_login(driver, user: str, password: str) -> bool:
     """Type credentials into the login form. Returns True if login succeeded."""
+    # Circuit breaker: if logins are paused (too many recent failures), do NOT
+    # contact Brisnet at all - this is the guard against locking the account.
+    if _login_is_paused():
+        log.error("[breaker] Brisnet logins are PAUSED - not attempting "
+                  f"(clear {LOGIN_PAUSED_FLAG.name} / resume_brisnet.bat)")
+        return False
     try:
+        if not _ensure_window(driver):
+            log.error("[!] Typed login: browser has no window at all")
+            return False
         log.info(f"[*] Going to {LOGIN_URL}")
         driver.get(LOGIN_URL)
         time.sleep(2)
@@ -480,6 +651,7 @@ def try_typed_login(driver, user: str, password: str) -> bool:
 
         WebDriverWait(driver, 15).until(lambda d: "login" not in d.current_url.lower())
         log.info(f"[*] Logged in, now at {driver.current_url}")
+        _login_register_success()
         return True
     except Exception as e:
         log.error(f"[!] Typed login failed: {e}")
@@ -501,23 +673,35 @@ def try_typed_login(driver, user: str, password: str) -> bool:
         if "locked" in body_txt and ("excessive" in body_txt or "reset" in body_txt):
             _record_failure(
                 "ACCOUNT_LOCKED",
-                "Brisnet account is locked due to too many failed login "
-                "attempts. Reset password at "
-                "https://www.brisnet.com/product/reset and update .env "
-                "(BRISNET_PASS) AND brisnet_login_helper.py before retrying.",
+                "Brisnet says the account is LOCKED (too many failed logins). "
+                "Log in at https://www.brisnet.com/product/login in a browser "
+                "(reset the password if needed), update BRISNET_PASS in .env "
+                "on both machines, then clear the pause "
+                f"({LOGIN_PAUSED_FLAG.name} / resume_brisnet.bat) to resume.",
             )
-        elif "invalid" in body_txt or "incorrect" in body_txt:
-            _record_failure(
-                "LOGIN_FAILED",
-                f"Invalid credentials. Check BRISNET_USER and BRISNET_PASS "
-                f"in .env. Last error: {e}",
-            )
+            # Worst case - pause immediately; every further try extends the lock.
+            _login_pause_now("Brisnet reported the account locked")
         else:
-            _record_failure(
-                "LOGIN_FAILED",
-                f"Login form interaction failed (selectors may have "
-                f"changed). Error: {e}",
-            )
+            # IMPORTANT: during a Brisnet site/login OUTAGE the page also shows
+            # "incorrect username or password" (observed 2026-12-14), so we
+            # cannot tell a wrong password apart from an outage here. Report
+            # both possibilities rather than blaming the password.
+            if "invalid" in body_txt or "incorrect" in body_txt:
+                _record_failure(
+                    "LOGIN_FAILED",
+                    "Brisnet rejected the login (\"incorrect username or "
+                    "password\"). This is EITHER a wrong BRISNET_PASS in .env "
+                    "OR a Brisnet site/login outage - the login page looks the "
+                    "same for both. Check whether you can log in at "
+                    "https://www.brisnet.com/product/login in a browser.",
+                )
+            else:
+                _record_failure(
+                    "LOGIN_FAILED",
+                    f"Login did not complete (timeout / page issue, possibly a "
+                    f"Brisnet outage). Error: {e}",
+                )
+            _login_register_failure()
         return False
 
 
@@ -699,9 +883,22 @@ def build_url(track: dict, date_iso: str, race_number: int = 0) -> str:
 
 # ── Browser-driven download ──────────────────────────────────────────────────
 
-def _list_partial_downloads() -> set[Path]:
-    return {p for p in OUTPUT_DIR.glob("*.crdownload")} | \
-           {p for p in OUTPUT_DIR.glob("*.tmp")}
+def _list_partial_downloads(max_age_s: float | None = None) -> set[Path]:
+    """Partial downloads in OUTPUT_DIR. With max_age_s, only ones touched
+    within that many seconds count as 'in flight' - a stale .crdownload
+    (10 of them, days old, 2026-10-07) otherwise blocks _wait_for_new_file()
+    forever and every download is mislabeled a miss while the file lands fine."""
+    parts = {p for p in OUTPUT_DIR.glob("*.crdownload")} | \
+            {p for p in OUTPUT_DIR.glob("*.tmp")}
+    if max_age_s is None:
+        return parts
+    now = time.time(); live = set()
+    for p in parts:
+        try:
+            if now - p.stat().st_mtime <= max_age_s: live.add(p)
+        except OSError:
+            pass
+    return live
 
 
 def _sweep_stale_partials() -> None:
@@ -756,7 +953,8 @@ def _drf_identity(path: Path):
 # never the raw filename — so downloads self-heal without a manual
 # recover_orphan_drfs.py pass.
 _ORPHAN_RE = re.compile(r"^([a-z]{2,4})(\d{2})(\d{2})k$", re.I)
-_ORPHAN_CANON = {"GPX": "GP", "CDX": "CD", "FGX": "FG"}  # raw pack -> grid code
+_ORPHAN_CANON = {"GPX": "GP", "CDX": "CD", "FGX": "FG",
+                 "RPX": "RP", "LSX": "LS", "WOX": "WO", "KDX": "KD"}  # raw pack -> grid code
 
 
 def _sweep_orphan_downloads() -> list[tuple[str, str]]:
@@ -820,7 +1018,7 @@ def _wait_for_new_file(before: set[Path], timeout: int = 30) -> Path | None:
     end = time.time() + timeout
     while time.time() < end:
         # No partial downloads in flight?
-        if not _list_partial_downloads():
+        if not _list_partial_downloads(max_age_s=120):   # ignore stale partials
             now = {p for p in OUTPUT_DIR.iterdir() if p.is_file()}
             new_files = now - before
             new_files = {p for p in new_files
@@ -908,6 +1106,7 @@ def _verify_session_can_drive_grid(
     tell whether the verify happened post-restart or post-session-death.
     """
     try:
+        _ensure_window(driver)
         driver.get(DRS_URL)
         dismiss_cookie_banner(driver)
         WebDriverWait(driver, 20).until(
@@ -968,6 +1167,12 @@ def main():
     # Reset failure list — each invocation gets a clean slate.
     _FAILURES.clear()
 
+    # Circuit breaker: if a prior run paused logins after repeated failures and
+    # a human hasn't cleared it, do NOT start Chrome or touch Brisnet at all.
+    if _login_breaker_block_run():
+        _send_run_summary_email(0, 0)
+        return
+
     # Local tallies; mutable list so the finally block can read final values.
     counts = {"ok": 0, "skipped": 0, "failed": 0}
 
@@ -1011,7 +1216,8 @@ def main():
                 run_diagnostics(driver, suffix="_login")
                 # If try_typed_login already recorded LOGIN_FAILED or
                 # ACCOUNT_LOCKED with full detail, don't duplicate.
-                if not any(f["kind"] in ("LOGIN_FAILED", "ACCOUNT_LOCKED")
+                if not any(f["kind"] in ("LOGIN_FAILED", "ACCOUNT_LOCKED",
+                                         "LOGIN_PAUSED")
                            for f in _FAILURES):
                     _record_failure(
                         "LOGIN_FAILED",

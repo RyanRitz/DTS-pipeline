@@ -165,7 +165,11 @@ def races_on(track: str, d) -> bool:
 
 
 DRF_NAME = re.compile(r"^(\d{4})(\d{2})(\d{2})_([A-Za-z]{2,4})_DRS$", re.I)
-CANON_FOLDER = {"CD": "CDX", "GP": "GPX", "FG": "FGX", "SA": "SAX"}
+# Charts for RP/LS/WO/KD/CT/LA are filed in the X folders with X prefixes
+# (RPX09012026.1). Without these entries charts_already_local() looked in
+# RP\RAW_DATA\RESULTS, found nothing, and re-bought ~165 charts we already own.
+CANON_FOLDER = {"CD": "CDX", "GP": "GPX", "FG": "FGX", "SA": "SAX",
+                "RP": "RPX", "LS": "LSX", "WO": "WOX", "KD": "KDX", "CT": "CTX", "LA": "LAX", "OP": "OPX", "TP": "TPX"}
 
 
 # canonical DB folder -> BRISnet track code (for the download URL).
@@ -254,9 +258,13 @@ def charts_already_local(dest_btsm: Path, dt, track: str) -> bool:
     # and we re-buy charts we already own at $0.75 each. SAR/KEE/DMR masked it by
     # having code == folder.
     stem = f"{folder}{dt:%m%d%Y}"
+    # 2026-12-08: require ALL of .1-.4 (the parts SAS reads). A sweep that runs
+    # while Brisnet is still assembling the pack can get a stub (WO 11/26/2026
+    # arrived as .4 only); "any part present" then blocked every later re-fetch.
     try:
         with os.scandir(ydir) as it:
-            return any(e.name.upper().startswith(stem) for e in it)
+            have = {e.name.upper()[len(stem):] for e in it if e.name.upper().startswith(stem)}
+        return {".1", ".2", ".3", ".4"} <= have
     except OSError:
         return False
 
@@ -295,7 +303,11 @@ def _diagnose_reject(p: Path) -> None:
                     ("no data", "no data for this track/date")]:
         if kw in raw:
             hints.append(msg)
-    log.warning(f"[!] First rejected download saved to {out} ({p.stat().st_size} bytes)")
+    try:
+        size = p.stat().st_size
+    except OSError:
+        size = -1   # Chrome renamed/removed the temp file between detection and stat
+    log.warning(f"[!] First rejected download saved to {out} ({size} bytes)")
     if hints:
         for h in dict.fromkeys(hints):
             log.warning(f"    -> looks like: {h}")
@@ -402,8 +414,28 @@ def authenticate(page_url):
     if not user or not pw:
         raise SystemExit("[!] BRISNET_USER / BRISNET_PASS must be set in .env")
 
+    # Circuit breaker (shared guard): if Brisnet logins are paused on this
+    # machine after repeated failures, skip entirely - do not launch Chrome or
+    # touch Brisnet, so the CCF job can't lock the account. Clear the pause
+    # (delete brisnet_login_PAUSED.flag / run resume_brisnet.bat) to resume.
+    if bd._login_is_paused():
+        raise SystemExit("[breaker] Brisnet logins are PAUSED - skipping CCF "
+                         "run (clear brisnet_login_PAUSED.flag to resume)")
+
     driver = bd.get_driver()
-    driver.get("https://www.brisnet.com"); time.sleep(2); bd.dismiss_cookie_banner(driver)
+    # 2026-10-23: at wake-from-sleep DNS can lag Chrome by a minute or two
+    # (net::ERR_NAME_NOT_RESOLVED killed 10/22 and 10/23). Retry the first hop.
+    for attempt in range(6):
+        try:
+            driver.get("https://www.brisnet.com"); break
+        except Exception as e:
+            if "ERR_NAME_NOT_RESOLVED" in str(e) or "ERR_INTERNET_DISCONNECTED" in str(e):
+                log.warning(f"[!] network not ready ({attempt+1}/6) - waiting 30s"); time.sleep(30)
+            else:
+                raise
+    else:
+        raise RuntimeError("network never came up - aborting this run")
+    time.sleep(2); bd.dismiss_cookie_banner(driver)
     driver.get(page_url); time.sleep(3); bd.dismiss_cookie_banner(driver)
     if not bd.is_logged_in(driver):
         log.info("[*] Not logged in - typing credentials")
@@ -471,6 +503,21 @@ def do_discover(driver):
     log.info("     exposes; older dates may still work via direct URL (try --probe).")
 
 
+
+def tracks_from_json() -> list[str]:
+    """Racing tracks (status != not-racing) from tracks.json next to this script -
+    the same single source of truth config.py builds the DRF whitelist from. Used
+    when --tracks is omitted so a meet that opens (ZIA, DED, TP...) is picked up the
+    night tracks.json says so, instead of waiting for someone to edit a .bat line."""
+    p = Path(__file__).resolve().parent / "tracks.json"
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        codes = [t["code"].upper() for t in data["tracks"] if t.get("status") != "not-racing"]
+    except Exception as e:
+        log.error(f"[!] could not read {p}: {e} - no --tracks given, nothing to pull")
+        return []
+    return codes
+
 def pull_one(driver, code, attrs, d, race, dest, timeout=25):
     track = {"trackCode": code, "country": attrs["country"],
              "trackType": attrs["trackType"], "dayEvening": attrs["dayEvening"]}
@@ -526,10 +573,16 @@ def main():
     ap.add_argument("--no-skip", action="store_true", help="do not skip cards already on disk")
     ap.add_argument("--no-calendar", action="store_true", help="ignore the per-track racing calendar and sweep every date")
     a = ap.parse_args()
+    if not a.tracks.strip() and (a.pair_from or a.pair_from_db):
+        codes = tracks_from_json()
+        a.tracks = ",".join(codes)
+        log.info(f"[*] --tracks not given: using the {len(codes)} racing track(s) in tracks.json: {a.tracks}")
+        print(f"[*] tracks from tracks.json ({len(codes)}): {a.tracks}", flush=True)
 
     page = a.page or (f"https://www.brisnet.com/product/data-files/{a.product}" if a.product else bd.DRS_URL)
     if a.product:
         bd.PRODUCT_CODE = a.product          # build_url + extract_tracks read this at call time
+        bd._sweep_stale_partials()            # stuck .crdownload => every pull a false miss
         bd.DRS_URL = page
 
     driver = authenticate(page)
