@@ -72,6 +72,11 @@ def run_scoring(df: pd.DataFrame, coeff_dir: str | Path, config) -> pd.DataFrame
     if getattr(config, "PL_DIRT", False):
         validated = _overlay_pl_dirt(validated, df, coeff_dir)
 
+    # Pooled turf (frozen 2026-12-18): turf non-maiden races (scheduled surface
+    # T/t) at every track without a flagship suite.
+    if getattr(config, "PL_TURF", False):
+        validated = _overlay_pl_turf(validated, df, coeff_dir)
+
     # Dual-entry handling and final probability normalization
     validated = _normalize_probabilities(validated)
 
@@ -1403,3 +1408,31 @@ def _overlay_pl_dirt(validated: pd.DataFrame, df: pd.DataFrame, coeff_dir: Path)
     if "GateRule" in v.columns:
         v.loc[dom, "GateRule"] = None
     return v.drop(columns=["_pl_pred", "_pl_in"]).reset_index(drop=True)
+
+
+def _overlay_pl_turf(validated: pd.DataFrame, df: pd.DataFrame, coeff_dir: Path) -> pd.DataFrame:
+    """POOLED TURF scorer (ported 2026-12-18; models frozen 2026-12-18).
+
+    Turf non-maiden races by the SCHEDULED surface (T or t, also when moved off the
+    turf) at every track that is not a registered flagship get the plain mean of
+    their distance, class and crossed cell probabilities (score_pl_turf,
+    coef_pl_turf_2026_*.csv); an unlisted race type gets the core alone and is
+    logged. RAW blend; one combined row per horse, predicted overwritten, model = 2.
+    Isolation: config.PL_TURF (model_registry.register_flagship_tracks)."""
+    from score_pl_turf import score_pl_turf, pl_turf_domain
+    sub = df[pl_turf_domain(df)]
+    if not len(sub):
+        return validated
+    key = ["Track", "Date", "Race", "HorseName"]
+    gp = sub[key].copy()
+    gp["_plt_pred"] = score_pl_turf(sub, coeff_dir, normalize=False).values
+    gp = gp.drop_duplicates(subset=key)
+    v = validated.merge(gp, on=key, how="left", indicator="_plt_in")
+    dom = v["_plt_in"] == "both"
+    v = v[~dom | ~v.duplicated(subset=key)].copy()
+    dom = v["_plt_in"] == "both"
+    v.loc[dom, "predicted"] = v.loc[dom, "_plt_pred"]
+    v.loc[dom, "model"] = 2
+    if "GateRule" in v.columns:
+        v.loc[dom, "GateRule"] = None
+    return v.drop(columns=["_plt_pred", "_plt_in"]).reset_index(drop=True)

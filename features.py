@@ -185,6 +185,13 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
     except Exception as e:                       # never let this break the base pipeline
         logger.warning(f"  Pooled dirt var layer skipped: {e}")
 
+    # Pooled turf variables (frozen 2026-12-18). All-new names; inert elsewhere.
+    try:
+        from pl_turf_vars import build_pl_turf_vars
+        df = build_pl_turf_vars(df)
+    except Exception as e:                       # never let this break the base pipeline
+        logger.warning(f"  Pooled turf var layer skipped: {e}")
+
     logger.info(f"  Features engineered: {len(df.columns)} total columns")
     return df
 

@@ -131,6 +131,8 @@ class ScoringConfig:
     # Pooled dirt flag (read by score.run_scoring and attribution): True for every
     # track that is NOT a registered flagship (register_flagship_tracks, 2026-12-10).
     PL_DIRT: Optional[bool] = None
+    # Pooled turf flag (2026-12-18): same non-flagship rule as PL_DIRT.
+    PL_TURF: Optional[bool] = None
 
     # Family-specific maiden ensemble (None => legacy KEE maiden blend)
     MAIDEN_ENSEMBLE: Optional[list] = None
@@ -435,6 +437,7 @@ def get_scoring_models(track: str, underlying_config: Any, race_date=None) -> Sc
         AW_GP=(_TRACK_AW_MODEL.get(track.upper()) == "GP") or None,
         MAIDEN_GP=(_TRACK_MAIDEN_MODEL.get(track.upper()) == "GP") or None,
         PL_DIRT=(bool(_FLAGSHIP_TRACKS) and track.upper() not in _FLAGSHIP_TRACKS) or None,
+        PL_TURF=(bool(_FLAGSHIP_TRACKS) and track.upper() not in _FLAGSHIP_TRACKS) or None,
         MAIDEN_ENSEMBLE=fam.maiden_ensemble,
         MAIDEN_CONFIGF=fam.maiden_configf,
         _underlying=underlying_config,

@@ -382,6 +382,9 @@ def setup_registry(config) -> None:
     # races keep their family until the pooled turf / AW / maiden suites arrive.
     from model_registry import register_flagship_tracks
     register_flagship_tracks(["KEE", "SAR", "DMR", "GP", "GPX"])
+    # POOLED TURF (non-maiden) -- frozen 2026-12-18 (frozen_plturf_20261218), same
+    # non-flagship tracks: coef_pl_turf_2026_*.csv; score._overlay_pl_turf (scheduled
+    # surface T/t); attribution._compute_attributions_pl_turf; plain gold gate.
 
     # ──────────────────────────────────────────────────────────────────────
     state = list_registered()

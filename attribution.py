@@ -827,6 +827,13 @@ except Exception:                      # module absent
 # Pooled dirt twin (parity with score.py's PL_DIRT overlay, 2026-12-10)
 # ---------------------------------------------------------------------------
 try:
+    import attribution_pl_turf as _aplt
+    load_pl_turf_attr_betas = _aplt.load_pl_turf_attr_betas
+except Exception:                      # module absent
+    _aplt = None
+    load_pl_turf_attr_betas = lambda _cd: {}
+
+try:
     import attribution_pl_dirt as _apld
     load_pl_dirt_attr_betas = _apld.load_pl_dirt_attr_betas
 except Exception:                      # module absent
@@ -1065,6 +1072,11 @@ def add_attributions(
     )
 
     # GP maiden twin: the TRACK's MAIDEN_GP overlay (M, S, MO, every surface).
+    # Pooled turf twin: the TRACK's PL_TURF overlay (turf non-maiden, non-flagship).
+    pl_turf_betas = (
+        load_pl_turf_attr_betas(coeff_dir)
+        if getattr(config, "PL_TURF", False) else None
+    )
     # Pooled dirt twin: the TRACK's PL_DIRT overlay (dirt non-maiden, non-flagship).
     pl_dirt_betas = (
         load_pl_dirt_attr_betas(coeff_dir)
@@ -1078,7 +1090,7 @@ def add_attributions(
     if (not any(coeff_sets.values()) and not configf_betas
             and not maiden_configf_betas and not gp_turf_betas
             and not gp_dirt_betas and not gp_aw_betas and not gp_mdn_betas
-            and not pl_dirt_betas):
+            and not pl_dirt_betas and not pl_turf_betas):
         logger.warning("attribution: no coefficient files loaded — skipping")
         return df
 
@@ -1097,7 +1109,11 @@ def add_attributions(
 
         # config-F turf twin: parity with score.py's TURF_CONFIGF branch.
         use_configf = (model_id == 2 and configf_betas)
-        if model_id == 1 and pl_dirt_betas and _pl_dirt_race(rg):
+        if model_id == 2 and pl_turf_betas and _pl_turf_race(rg):
+            # Pooled turf twin: parity with score.py's PL_TURF overlay.
+            attributions = _compute_attributions_pl_turf(rg, pl_turf_betas)
+            pool_map = {**SYNONYMS, **_aplt.PL_TURF_SYNONYMS}
+        elif model_id == 1 and pl_dirt_betas and _pl_dirt_race(rg):
             # Pooled dirt twin: parity with score.py's PL_DIRT overlay.
             attributions = _compute_attributions_pl_dirt(rg, pl_dirt_betas)
             pool_map = {**SYNONYMS, **_apld.PL_DIRT_SYNONYMS}
@@ -1638,6 +1654,57 @@ def _compute_attributions_gp_turf(race_df, betas: dict):
     return _rank_contributions(
         race_df, contrib_rows, all_feats,
         synonyms=_GP_SYN, feature_groups=_GP_GRP,
+    )
+
+
+def _pl_turf_race(race_df) -> bool:
+    """True when this race is in the pooled turf domain (the overlay's mask)."""
+    try:
+        from score_pl_turf import pl_turf_domain
+        return bool(pl_turf_domain(race_df).all())
+    except Exception:
+        return False
+
+
+def _compute_attributions_pl_turf(race_df, betas: dict):
+    """Pooled turf attribution -- the twin of score_pl_turf: per-feature mean of
+    coef*value over the horse's distance, class and crossed cells (core alone for
+    an unlisted race type), ranked with the SCOPED pooled turf maps."""
+    if not betas or _aplt is None:
+        return None
+    from score_pl_turf import pl_turf_route
+    all_feats = set()
+    for b in betas.values():
+        all_feats.update(k for k in b.keys() if k not in EXCLUDE)
+    all_feats = [f for f in sorted(all_feats) if f in race_df.columns]
+    if not all_feats:
+        return None
+    dk, ck, xk, listed = pl_turf_route(race_df)
+    contrib_rows = {}
+    for idx in race_df.index:
+        row = race_df.loc[idx]
+        keys = [dk[idx], ck[idx], xk[idx]] if listed[idx] else ["core"]
+        keys = [k for k in keys if k in betas]
+        contrib = {f: 0.0 for f in all_feats}
+        for f in all_feats:
+            v = row.get(f)
+            try:
+                fv = 0.0 if pd.isna(v) else float(v)
+            except (TypeError, ValueError):
+                fv = 0.0
+            for k in keys:
+                c = betas[k].get(f)
+                if c is not None:
+                    contrib[f] += c * fv
+            if keys:
+                contrib[f] /= float(len(keys))
+        contrib_rows[idx] = contrib
+    if not contrib_rows:
+        return None
+    return _rank_contributions(
+        race_df, contrib_rows, all_feats,
+        synonyms={**SYNONYMS, **_aplt.PL_TURF_SYNONYMS},
+        feature_groups={**FEATURE_GROUPS, **_aplt.PL_TURF_FEATURE_GROUPS},
     )
 
 
