@@ -385,6 +385,10 @@ def setup_registry(config) -> None:
     # POOLED TURF (non-maiden) -- frozen 2026-12-18 (frozen_plturf_20261218), same
     # non-flagship tracks: coef_pl_turf_2026_*.csv; score._overlay_pl_turf (scheduled
     # surface T/t); attribution._compute_attributions_pl_turf; plain gold gate.
+    # POOLED MAIDEN (M, S, MO; dirt, turf, all-weather) -- frozen 2026-12-27
+    # (frozen_plmdn_20261227), same non-flagship tracks: coef_pl_mdn_2026_*.csv;
+    # score._overlay_pl_mdn (surface + distance + class cells, scheduled surface);
+    # attribution._compute_attributions_pl_mdn; plain gold gate.
 
     # ──────────────────────────────────────────────────────────────────────
     state = list_registered()

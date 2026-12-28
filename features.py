@@ -192,6 +192,13 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
     except Exception as e:                       # never let this break the base pipeline
         logger.warning(f"  Pooled turf var layer skipped: {e}")
 
+    # Pooled maiden variables (frozen 2026-12-27). All-new names; inert elsewhere.
+    try:
+        from pl_mdn_vars import build_pl_mdn_vars
+        df = build_pl_mdn_vars(df)
+    except Exception as e:                       # never let this break the base pipeline
+        logger.warning(f"  Pooled maiden var layer skipped: {e}")
+
     logger.info(f"  Features engineered: {len(df.columns)} total columns")
     return df
 
