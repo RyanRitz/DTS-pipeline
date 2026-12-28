@@ -877,58 +877,50 @@ def run_scoring(
             return SKIP_CARD
 
     # ── 4a3. Exclude jump races (steeplechase / hurdle / timber) ─────────
-    # DTS handicaps FLAT thoroughbred racing only. Jump races are TB but a
-    # different discipline the flat models don't apply to. BRISnet has no clean
-    # jump flag, so detect via the descriptive RaceConditions text, which spells
-    # out the discipline (e.g. "...STEEPLECHASE...", "...OVER HURDLES..."). This
-    # is a heuristic — refine if a real steeplechase DRF surfaces. Per-row, so a
-    # mixed flat/jump card keeps only its flat races.
-    _rc_cols = [c for c in ["RaceConditions", "RaceConditions1", "RaceConditions2"]
-                if c in df.columns]
-    if _rc_cols:
-        _rc_text = df[_rc_cols].astype(str).agg(" ".join, axis=1).str.upper()
-        _jump_re = (r"STEEPLECHASE|HURDLE|TIMBER|OVER FENCES|OVER HURDLES|"
-                    r"NATIONAL FENCE")
-        _is_jump = _rc_text.str.contains(_jump_re, regex=True, na=False)
-        # BRISnet codes a jump race's scheduled surface 's' (2026-12-10: the
-        # Laurel 6/21 R2 steeplechase never says so in its conditions text).
-        if "Surface" in df.columns:
-            _is_jump = _is_jump | df["Surface"].fillna("").astype(str).str.strip().str.upper().eq("S")
-        # Hurdle / timber races BRISnet codes as plain turf 'T' (2026-12-27, Ryan;
-        # NOTE_jump_race_exclusion_20261227): 3,300+ yards with a top assigned
-        # weight of 140+ lbs. On the 2026 files this catches all 42 jump races and
-        # no flat race (flat marathons top out at 126 lbs; 137-140 lb flat races
-        # are under 2,000 yards). Every track, flagships included; by race.
-        if "Distanceinyards" in df.columns and "Race" in df.columns:
-            _jyds = _pd.to_numeric(df["Distanceinyards"], errors="coerce").abs()
-            _jwt = (_pd.to_numeric(df["Weight"], errors="coerce") if "Weight" in df.columns
-                    else _pd.Series(float("nan"), index=df.index))
-            _jtop = _jwt.groupby(df["Race"]).transform("max")
-            _jlong = _jyds >= 3300
-            _is_jump = _is_jump | (_jlong & (_jtop >= 140))
-            _nowt = _jlong & _jtop.isna()
-            if _nowt.any():
-                log.warning(
-                    f"  Jump filter: no assigned weight for race(s) "
-                    f"{sorted(set(df.loc[_nowt, 'Race'].dropna().astype('Int64').astype(int)))} "
-                    f"(3,300+ yards) -- surface/conditions test only."
-                )
-        _n_jump = int(_is_jump.sum())
-        if _n_jump:
-            _jraces = (sorted(set(df.loc[_is_jump, "Race"].dropna()
-                                  .astype("Int64").astype(int)))
-                       if "Race" in df.columns else [])
+    # DTS handicaps FLAT thoroughbred racing only. BRISnet has no jump flag
+    # (NOTE_jump_race_exclusion_20261227, Ryan 2026-12-27). A race is a jump race when
+    #   Surface is 's' (graded hurdle stakes), or
+    #   abs(Distanceinyards) >= 3300 and the top assigned Weight in the race >= 140
+    # (maiden / allowance / handicap / ungraded jump races come through as 'T').
+    # On the 2026 files this catches all 42 jump races and no flat race (flat
+    # marathons top out at 126 lbs; 137-140 lb flat races are under 2,000 yards).
+    # Every track, flagships included; by race, so a mixed card keeps its flat races.
+    # 2026-12-28: the old regex over RaceConditions1-2 was removed (Ryan). Those are
+    # the horses' PAST-race conditions, so it dropped single horses (ex-jumpers)
+    # rather than races.
+    _is_jump = _pd.Series(False, index=df.index)
+    if "Surface" in df.columns:
+        _is_jump = df["Surface"].fillna("").astype(str).str.strip().str.upper().eq("S")
+    if "Distanceinyards" in df.columns and "Race" in df.columns:
+        _jyds = _pd.to_numeric(df["Distanceinyards"], errors="coerce").abs()
+        _jwt = (_pd.to_numeric(df["Weight"], errors="coerce") if "Weight" in df.columns
+                else _pd.Series(float("nan"), index=df.index))
+        _jtop = _jwt.groupby(df["Race"]).transform("max")
+        _jlong = _jyds >= 3300
+        _is_jump = _is_jump | (_jlong & (_jtop >= 140))
+        _nowt = _jlong & _jtop.isna()
+        if _nowt.any():
             log.warning(
-                f"  Jump filter: dropped {_n_jump} steeplechase/hurdle row(s) "
-                f"(races={_jraces}). DTS handicaps flat racing only."
+                f"  Jump filter: no assigned weight for race(s) "
+                f"{sorted(set(df.loc[_nowt, 'Race'].dropna().astype('Int64').astype(int)))} "
+                f"(3,300+ yards) -- surface test only."
             )
-            df = df[~_is_jump].reset_index(drop=True)
-        if df.empty:
-            log.warning(
-                f"  Jump filter: no flat races left for {track} {race_date} — "
-                f"skipping (all-jumps card)."
-            )
-            return SKIP_CARD
+    _n_jump = int(_is_jump.sum())
+    if _n_jump:
+        _jraces = (sorted(set(df.loc[_is_jump, "Race"].dropna()
+                              .astype("Int64").astype(int)))
+                   if "Race" in df.columns else [])
+        log.warning(
+            f"  Jump filter: dropped {_n_jump} steeplechase/hurdle row(s) "
+            f"(races={_jraces}). DTS handicaps flat racing only."
+        )
+        df = df[~_is_jump].reset_index(drop=True)
+    if df.empty:
+        log.warning(
+            f"  Jump filter: no flat races left for {track} {race_date} — "
+            f"skipping (all-jumps card)."
+        )
+        return SKIP_CARD
 
     # ── 4a4. Exclude dashes under 900 yards (e.g. Mountaineer 2f races) ───
     # No DTS model was fitted on them. abs(): "about" distances are negative.
