@@ -894,6 +894,25 @@ def run_scoring(
         # Laurel 6/21 R2 steeplechase never says so in its conditions text).
         if "Surface" in df.columns:
             _is_jump = _is_jump | df["Surface"].fillna("").astype(str).str.strip().str.upper().eq("S")
+        # Hurdle / timber races BRISnet codes as plain turf 'T' (2026-12-27, Ryan;
+        # NOTE_jump_race_exclusion_20261227): 3,300+ yards with a top assigned
+        # weight of 140+ lbs. On the 2026 files this catches all 42 jump races and
+        # no flat race (flat marathons top out at 126 lbs; 137-140 lb flat races
+        # are under 2,000 yards). Every track, flagships included; by race.
+        if "Distanceinyards" in df.columns and "Race" in df.columns:
+            _jyds = _pd.to_numeric(df["Distanceinyards"], errors="coerce").abs()
+            _jwt = (_pd.to_numeric(df["Weight"], errors="coerce") if "Weight" in df.columns
+                    else _pd.Series(float("nan"), index=df.index))
+            _jtop = _jwt.groupby(df["Race"]).transform("max")
+            _jlong = _jyds >= 3300
+            _is_jump = _is_jump | (_jlong & (_jtop >= 140))
+            _nowt = _jlong & _jtop.isna()
+            if _nowt.any():
+                log.warning(
+                    f"  Jump filter: no assigned weight for race(s) "
+                    f"{sorted(set(df.loc[_nowt, 'Race'].dropna().astype('Int64').astype(int)))} "
+                    f"(3,300+ yards) -- surface/conditions test only."
+                )
         _n_jump = int(_is_jump.sum())
         if _n_jump:
             _jraces = (sorted(set(df.loc[_is_jump, "Race"].dropna()
